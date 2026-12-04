@@ -1,25 +1,265 @@
 //! `genesis-seekd` — Privilege-Separated Headless Linux `fanotify` & IPC Daemon
 //!
 //! Keeps `CAP_SYS_ADMIN` / root privileges isolated from the unprivileged Tauri v2 WebKit GUI.
-//! Listens on a root-owned Unix domain socket (`/run/genesis-seek/fanotify.sock`) and verifies
-//! connecting local desktop clients via `SO_PEERCRED` (`pid`, `uid`, `gid`).
+//! Runs the Tier-1 Linux `fanotify` pre-execution watcher (`FAN_OPEN_EXEC_PERM | FAN_CLOSE_WRITE`)
+//! with a strict fail-open watchdog and exposes `PING`, `STATUS`, and `EVENTS` over a root-owned
+//! Unix domain socket (`/run/genesis-seek/fanotify.sock`) with `SO_PEERCRED` peer verification.
 
 #[cfg(target_os = "linux")]
 mod linux_daemon {
+    use std::collections::VecDeque;
+    use std::ffi::CString;
     use std::fs;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex};
 
     const DEFAULT_SOCKET_PATH: &str = "/run/genesis-seek/fanotify.sock";
+    const MAX_STORED_EVENTS: usize = 100;
 
     #[derive(Debug, Clone, Copy)]
     struct PeerCred {
         pid: i32,
         uid: u32,
         gid: u32,
+    }
+
+    struct DaemonState {
+        fanotify_active: AtomicBool,
+        events_allowed: AtomicU64,
+        events_blocked: AtomicU64,
+        marked_mounts: Mutex<Vec<String>>,
+        recent_events: Mutex<VecDeque<String>>,
+    }
+
+    impl DaemonState {
+        fn new() -> Self {
+            Self {
+                fanotify_active: AtomicBool::new(false),
+                events_allowed: AtomicU64::new(0),
+                events_blocked: AtomicU64::new(0),
+                marked_mounts: Mutex::new(Vec::new()),
+                recent_events: Mutex::new(VecDeque::with_capacity(MAX_STORED_EVENTS)),
+            }
+        }
+
+        fn push_event(&self, event_json: String) {
+            if let Ok(mut q) = self.recent_events.lock() {
+                if q.len() >= MAX_STORED_EVENTS {
+                    q.pop_front();
+                }
+                q.push_back(event_json);
+            }
+        }
+    }
+
+    fn write_fanotify_verdict(
+        fan_fd: libc::c_int,
+        event_fd: libc::c_int,
+        is_perm: bool,
+        response: u32,
+    ) {
+        if is_perm {
+            let resp = libc::fanotify_response {
+                fd: event_fd,
+                response,
+            };
+            unsafe {
+                libc::write(
+                    fan_fd,
+                    &resp as *const _ as *const libc::c_void,
+                    std::mem::size_of::<libc::fanotify_response>(),
+                );
+            }
+        }
+        unsafe {
+            libc::close(event_fd);
+        }
+    }
+
+    fn is_trusted_system_exec(path: &Path) -> bool {
+        let s = path.to_string_lossy();
+        s.starts_with("/usr/")
+            || s.starts_with("/bin/")
+            || s.starts_with("/sbin/")
+            || s.starts_with("/lib/")
+            || s.starts_with("/lib64/")
+            || s.starts_with("/opt/")
+            || s.starts_with("/snap/")
+            || s.starts_with("/tmp/.mount_")
+    }
+
+    fn is_volatile_exec_path(path: &Path) -> bool {
+        let lower = path.to_string_lossy().to_ascii_lowercase();
+        if lower.starts_with("/tmp/.mount_") {
+            return false;
+        }
+        lower.starts_with("/dev/shm/")
+            || lower.starts_with("/tmp/")
+            || lower.starts_with("/var/tmp/")
+            || lower.contains("/downloads/")
+    }
+
+    /// Lightweight, bounded (< 64 KB) headless pre-exec threat check for `genesis-seekd`.
+    /// Catches EICAR, `/dev/shm/` direct ELF execution, and high-confidence reverse-shell / exploit stagers
+    /// within a few milliseconds so desktop launches never stall.
+    fn quick_preexec_threat_check(path: &Path) -> Option<&'static str> {
+        let lower = path.to_string_lossy().to_ascii_lowercase();
+        if lower.starts_with("/dev/shm/") {
+            return Some("Heur.Linux.DevShmPreExec");
+        }
+        let mut f = fs::File::open(path).ok()?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let n = f.read(&mut buf).ok()?;
+        let slice = &buf[..n];
+        if slice
+            .windows(68)
+            .any(|w| w == b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*")
+        {
+            return Some("EICAR.Test.File");
+        }
+        let text = String::from_utf8_lossy(slice).to_ascii_lowercase();
+        if text.contains("/dev/tcp/") && (text.contains("bash -i") || text.contains("sh -i")) {
+            return Some("Heur.Linux.ReverseShellStager");
+        }
+        if text.contains("nftnl_chain_alloc") && text.contains("clone_newuser") {
+            return Some("Exploit.Linux.CVE-2024-1086");
+        }
+        None
+    }
+
+    fn spawn_fanotify_loop(state: Arc<DaemonState>) {
+        let fan_fd = unsafe {
+            libc::fanotify_init(
+                libc::FAN_CLOEXEC | libc::FAN_CLASS_CONTENT,
+                (libc::O_RDONLY | libc::O_LARGEFILE) as u32,
+            )
+        };
+        if fan_fd < 0 {
+            eprintln!(
+                "[genesis-seekd] fanotify_init unavailable (need CAP_SYS_ADMIN/root): {}",
+                std::io::Error::last_os_error()
+            );
+            return;
+        }
+
+        let targets = ["/home", "/tmp", "/var/tmp", "/dev/shm"];
+        let mask: u64 = libc::FAN_OPEN_EXEC_PERM | libc::FAN_CLOSE_WRITE;
+        let mut marked = Vec::new();
+
+        for dir in targets {
+            if !Path::new(dir).exists() {
+                continue;
+            }
+            if let Ok(c_path) = CString::new(dir) {
+                let rc = unsafe {
+                    libc::fanotify_mark(
+                        fan_fd,
+                        libc::FAN_MARK_ADD | libc::FAN_MARK_MOUNT,
+                        mask,
+                        libc::AT_FDCWD,
+                        c_path.as_ptr(),
+                    )
+                };
+                if rc == 0 {
+                    marked.push(dir.to_string());
+                }
+            }
+        }
+
+        if marked.is_empty() {
+            unsafe {
+                libc::close(fan_fd);
+            }
+            return;
+        }
+
+        if let Ok(mut g) = state.marked_mounts.lock() {
+            *g = marked.clone();
+        }
+        state.fanotify_active.store(true, Ordering::Release);
+        eprintln!(
+            "[genesis-seekd] Tier-1 fanotify pre-exec shield active on: {}",
+            marked.join(", ")
+        );
+
+        let self_pid = std::process::id() as i32;
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            let meta_size = std::mem::size_of::<libc::fanotify_event_metadata>();
+            loop {
+                let len = unsafe {
+                    libc::read(
+                        fan_fd,
+                        buf.as_mut_ptr() as *mut libc::c_void,
+                        buf.len(),
+                    )
+                };
+                if len <= 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    continue;
+                }
+                let mut offset = 0usize;
+                while offset + meta_size <= len as usize {
+                    let meta = unsafe {
+                        *(buf.as_ptr().add(offset) as *const libc::fanotify_event_metadata)
+                    };
+                    if meta.event_len < meta_size as u32 {
+                        break;
+                    }
+                    offset += meta.event_len as usize;
+                    if meta.fd < 0 {
+                        continue;
+                    }
+
+                    let is_perm = (meta.mask & libc::FAN_OPEN_EXEC_PERM) != 0;
+                    if meta.pid == self_pid {
+                        write_fanotify_verdict(fan_fd, meta.fd, is_perm, libc::FAN_ALLOW);
+                        continue;
+                    }
+
+                    let fd_link = format!("/proc/self/fd/{}", meta.fd);
+                    let resolved = fs::read_link(&fd_link).ok();
+                    let Some(path) = resolved else {
+                        write_fanotify_verdict(fan_fd, meta.fd, is_perm, libc::FAN_ALLOW);
+                        continue;
+                    };
+
+                    if is_trusted_system_exec(&path) || !is_volatile_exec_path(&path) {
+                        state.events_allowed.fetch_add(1, Ordering::Relaxed);
+                        write_fanotify_verdict(fan_fd, meta.fd, is_perm, libc::FAN_ALLOW);
+                        continue;
+                    }
+
+                    // 250ms fail-open watchdog
+                    let path_clone = path.clone();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(quick_preexec_threat_check(&path_clone));
+                    });
+
+                    match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                        Ok(Some(threat)) => {
+                            state.events_blocked.fetch_add(1, Ordering::Relaxed);
+                            write_fanotify_verdict(fan_fd, meta.fd, is_perm, libc::FAN_DENY);
+                            let safe_path = path.to_string_lossy().replace('"', "'");
+                            state.push_event(format!(
+                                r#"{{"action":"DENY","threat":"{}","pid":{},"path":"{}"}}"#,
+                                threat, meta.pid, safe_path
+                            ));
+                        }
+                        _ => {
+                            state.events_allowed.fetch_add(1, Ordering::Relaxed);
+                            write_fanotify_verdict(fan_fd, meta.fd, is_perm, libc::FAN_ALLOW);
+                        }
+                    }
+                }
+            }
+        });
     }
 
     fn get_peer_cred(stream: &UnixStream) -> Result<PeerCred, String> {
@@ -52,7 +292,12 @@ mod linux_daemon {
         })
     }
 
-    fn handle_client(mut stream: UnixStream, allowed_uid: Option<u32>, is_root: bool) {
+    fn handle_client(
+        mut stream: UnixStream,
+        allowed_uid: Option<u32>,
+        is_root: bool,
+        state: Arc<DaemonState>,
+    ) {
         let cred = match get_peer_cred(&stream) {
             Ok(c) => c,
             Err(e) => {
@@ -73,20 +318,48 @@ mod linux_daemon {
             }
         }
 
-        let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| std::process::exit(1)));
+        let Ok(cloned) = stream.try_clone() else {
+            return;
+        };
+        let mut reader = BufReader::new(cloned);
         let mut line = String::new();
         if reader.read_line(&mut line).is_ok() {
             let cmd = line.trim().to_ascii_uppercase();
             let resp = match cmd.as_str() {
                 "PING" => format!(
-                    r#"{{"ok":true,"pong":true,"daemon":"genesis-seekd","version":"0.4.5","peer_pid":{},"peer_uid":{}}}"#,
-                    cred.pid, cred.uid
+                    r#"{{"ok":true,"pong":true,"daemon":"genesis-seekd","version":"0.4.5","fanotify_active":{},"peer_pid":{},"peer_uid":{}}}"#,
+                    state.fanotify_active.load(Ordering::Acquire),
+                    cred.pid,
+                    cred.uid
                 ),
-                "STATUS" => format!(
-                    r#"{{"ok":true,"daemon":"genesis-seekd","version":"0.4.5","privileged":{},"so_peercred":true,"peer_pid":{},"peer_uid":{},"peer_gid":{}}}"#,
-                    is_root, cred.pid, cred.uid, cred.gid
-                ),
-                _ => r#"{"ok":false,"error":"Unknown command; supported: PING, STATUS"}"#.to_string(),
+                "STATUS" => {
+                    let mounts = state
+                        .marked_mounts
+                        .lock()
+                        .map(|g| g.join(","))
+                        .unwrap_or_default();
+                    format!(
+                        r#"{{"ok":true,"daemon":"genesis-seekd","version":"0.4.5","privileged":{},"fanotify_active":{},"marked_mounts":"{}","events_allowed":{},"events_blocked":{},"so_peercred":true,"peer_pid":{},"peer_uid":{},"peer_gid":{}}}"#,
+                        is_root,
+                        state.fanotify_active.load(Ordering::Acquire),
+                        mounts,
+                        state.events_allowed.load(Ordering::Relaxed),
+                        state.events_blocked.load(Ordering::Relaxed),
+                        cred.pid,
+                        cred.uid,
+                        cred.gid
+                    )
+                }
+                "EVENTS" => {
+                    let items: Vec<String> = state
+                        .recent_events
+                        .lock()
+                        .map(|q| q.iter().cloned().collect())
+                        .unwrap_or_default();
+                    format!(r#"{{"ok":true,"events":[{}]}}"#, items.join(","))
+                }
+                _ => r#"{"ok":false,"error":"Unknown command; supported: PING, STATUS, EVENTS"}"#
+                    .to_string(),
             };
             let _ = writeln!(stream, "{}", resp);
         }
@@ -100,6 +373,9 @@ mod linux_daemon {
             .ok()
             .and_then(|s| s.parse::<u32>().ok());
         let is_root = unsafe { libc::geteuid() } == 0;
+
+        let state = Arc::new(DaemonState::new());
+        spawn_fanotify_loop(Arc::clone(&state));
 
         if let Some(parent) = sock_path.parent() {
             let _ = fs::create_dir_all(parent);
@@ -120,17 +396,18 @@ mod linux_daemon {
             }
         };
 
-        // Allow local authenticated users to connect; SO_PEERCRED enforces authorization per connection
         let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o660));
         eprintln!(
-            "[genesis-seekd] v0.4.5 listening on {} (privileged={}, so_peercred=enforced)",
+            "[genesis-seekd] v0.4.5 listening on {} (privileged={}, fanotify={}, so_peercred=enforced)",
             sock_path.display(),
-            is_root
+            is_root,
+            state.fanotify_active.load(Ordering::Acquire)
         );
 
         for conn in listener.incoming() {
             if let Ok(stream) = conn {
-                std::thread::spawn(move || handle_client(stream, allowed_uid, is_root));
+                let st = Arc::clone(&state);
+                std::thread::spawn(move || handle_client(stream, allowed_uid, is_root, st));
             }
         }
     }

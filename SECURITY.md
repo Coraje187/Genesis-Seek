@@ -75,22 +75,30 @@ We would rather be upfront about what Genesis Seek is and is not:
 - **It is not an audited product.** It has not had an independent security review, and it is not a replacement for Microsoft Defender or another mature endpoint product. Treat it as an additional layer.
 - **Detection is signature- and heuristic-based** (hash database, YARA-style rules, format heuristics). It does not have a cloud reputation system or behavioral ML, so novel and targeted malware may go undetected.
 - **Scanning has size and depth limits.** Very large files, deeply nested archives, archives with many entries, and unsupported compression methods may be only partially inspected. We are working toward reporting these as "unscanned" rather than "clean".
-- **The local bridge trusts the local machine.** It binds to loopback only (`127.0.0.1:49152`), rejects cross-site browser requests, and keeps `POST /gateway/*` endpoints disabled by default (opt-in), but it should not be exposed to other hosts, and other local users or processes are not fully isolated from it. Do not forward or proxy port 49152.
-- **The quarantine vault key is stored locally** next to the vault. Encryption exists to neutralize malware and prevent accidental execution; it does not protect quarantined files from an attacker who already runs as your user.
-- **Real-time protection runs with elevated privileges** (`fanotify` on Linux, process suspension on Windows) and edits system files when you enable opt-in features like the DNS sinkhole or sysctl hardening. Review what you enable.
+- **The local bridge trusts the local machine.** It binds to loopback only (`127.0.0.1:49152`), enforces mandatory loopback `Host:` DNS-rebinding validation, rejects cross-site browser requests, keeps `POST /gateway/*` disabled by default (opt-in), and requires a per-boot 256-bit random Bearer token (`0600` runtime file) on `/gateway/*` and `/audit`. Do not forward or proxy port 49152.
+- **The quarantine vault key is OS-bound where available.** The 256-bit ChaCha20-Poly1305 master key is wrapped with Windows DPAPI (`CryptProtectData`) or Linux Secret Service / Kernel Keyring (`keyctl`), falling back to an owner-only `0600` file on headless systems.
+- **Privilege-separated Linux `fanotify` daemon (`genesis-seekd`).** On Linux, you can run `genesis-seekd` as a hardened systemd service (`packaging/genesis-seekd.service`) so only the minimal headless daemon holds `CAP_SYS_ADMIN` while the Tauri GUI runs unprivileged over `/run/genesis-seek/fanotify.sock` with `SO_PEERCRED` verification.
 
 ## Verifying Releases
 
 - Release artifacts are published at <https://github.com/Coraje187/Genesis-Seek/releases>
-- **SHA-256 Checksums**: Every release attaches `SHA256SUMS.txt` containing the SHA-256 digests of all published archives, installers, and browser extension packages:
+- **Cosign-Signed SHA-256 Checksums**: Every release (`v0.4.5+`) attaches `SHA256SUMS.txt` signed keyless with **Sigstore Cosign** (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`):
   ```bash
+  # Verify Cosign signature
+  cosign verify-blob \
+    --certificate SHA256SUMS.txt.pem \
+    --signature SHA256SUMS.txt.sig \
+    --certificate-identity-regexp "^https://github.com/Coraje187/Genesis-Seek/" \
+    --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+    SHA256SUMS.txt
+
   # Linux
   sha256sum -c SHA256SUMS.txt --ignore-missing
 
   # Windows PowerShell
   Get-FileHash .\genesis-seek.exe -Algorithm SHA256
   ```
-- **Code Signing Status**: Windows and Linux binaries are currently built from public source via GitHub Actions and are not yet signed with a commercial EV Authenticode certificate or hardware GPG key. Always download directly from official GitHub Releases and verify against `SHA256SUMS.txt` (or build from source with `cargo build --release`).
+- **Windows Authenticode Code Signing**: The release workflow (`.github/workflows/build-windows.yml`) automatically signs `genesis-seek.exe`, the NSIS installer, and the MSI package with `signtool.exe` when `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PASSWORD` repository secrets are configured (compatible with commercial EV certificates or free open-source signing via [SignPath Foundation](https://signpath.org/)).
 
 If you install on Linux using `install.sh`, you are running a script that requests elevated privileges to install into `/usr/local/bin`. We recommend downloading `install.sh`, reading it, and verifying the release checksums first:
 ```bash

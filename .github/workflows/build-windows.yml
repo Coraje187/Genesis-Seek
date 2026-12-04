@@ -25,11 +25,40 @@ jobs:
         with:
           node-version: 20
 
+      - name: Run Windows Unit & Integration Tests (Release Gate)
+        working-directory: src-tauri
+        run: cargo test --bins
+
       - name: Build Windows Release & Installers
         working-directory: src-tauri
         run: |
-          cargo build --release
+          cargo build --release --bin genesis-seek
           npx --yes @tauri-apps/cli@^2.0.0 build || true
+
+      - name: Sign Windows Binaries (Optional Authenticode / SignPath)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERT_PFX_BASE64 -or -not $env:WINDOWS_CERT_PASSWORD) {
+            Write-Host "No WINDOWS_CERT_PFX_BASE64 secret configured; skipping Authenticode signing (Cosign SHA256SUMS signing remains active)."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found on runner" }
+          $targets = @(
+            "src-tauri\target\release\genesis-seek.exe"
+          ) + (Get-ChildItem "src-tauri\target\release\bundle\nsis\*.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + (Get-ChildItem "src-tauri\target\release\bundle\msi\*.msi" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+          foreach ($file in $targets) {
+            if (Test-Path $file) {
+              Write-Host "Signing $file ..."
+              & $signtool.FullName sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $file
+            }
+          }
+          Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
 
       - name: Package Windows ZIP & Browser Guard Extensions
         shell: pwsh
@@ -116,6 +145,10 @@ jobs:
 
       - name: Install Sigstore Cosign
         uses: sigstore/cosign-installer@v3
+
+      - name: Run Linux Unit & Integration Tests (Release Gate)
+        working-directory: src-tauri
+        run: cargo test --bins
 
       - name: Build Linux Release, Headless Daemon & DEB/AppImage
         working-directory: src-tauri

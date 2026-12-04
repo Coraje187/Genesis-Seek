@@ -524,18 +524,54 @@ fn try_spawn_linux_fanotify_shield() -> bool {
     true
 }
 
+#[cfg(target_os = "linux")]
+fn try_connect_genesis_seekd_daemon() -> bool {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+
+    let sock_path = std::env::var("GENESIS_SEEKD_SOCKET")
+        .unwrap_or_else(|_| "/run/genesis-seek/fanotify.sock".to_string());
+    let Ok(mut stream) = UnixStream::connect(&sock_path) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    if stream.write_all(b"STATUS\n").is_err() {
+        return false;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut resp = String::new();
+    if reader.read_line(&mut resp).is_ok() && resp.contains("\"fanotify_active\":true") {
+        set_active_shield_mode("Kernel Pre-Exec (genesis-seekd)");
+        log_security_event(
+            "File Guard",
+            "Info",
+            "Connected to Privilege-Separated Daemon (genesis-seekd)",
+            &sock_path,
+            "SO_PEERCRED + fanotify Tier 1 Active",
+        );
+        return true;
+    }
+    false
+}
+
 /// Real-time file guard:
-/// - On Linux: attempts Tier 1 `fanotify` Kernel Pre-Execution Blocking (`FAN_OPEN_EXEC_PERM | FAN_CLOSE_WRITE`),
+/// - On Linux: prefers privilege-separated `genesis-seekd` Unix socket daemon (`SO_PEERCRED`),
+///   otherwise attempts in-process Tier 1 `fanotify` (`FAN_OPEN_EXEC_PERM | FAN_CLOSE_WRITE`),
 ///   and gracefully falls back to Tier 2 (`notify` User-Space Watcher) on `EPERM` without crashing.
 /// - On Windows: watches Downloads, Desktop, AppData\Roaming and Temp with `ReadDirectoryChangesW` alongside
 ///   `Win32 Process Suspend` (`NtSuspendProcess`) in `spawn_process_monitor()`.
 pub fn spawn_realtime_file_watcher() {
     #[cfg(target_os = "linux")]
     {
-        if try_spawn_linux_fanotify_shield() {
+        if try_connect_genesis_seekd_daemon() {
+            // Keep unprivileged GUI user-space watcher running for shadow-journal rollback while
+            // genesis-seekd handles root/CAP_SYS_ADMIN fanotify pre-exec blocking.
+        } else if try_spawn_linux_fanotify_shield() {
             return;
+        } else {
+            set_active_shield_mode("User-Space Watcher");
         }
-        set_active_shield_mode("User-Space Watcher");
     }
 
     #[cfg(target_os = "windows")]
@@ -749,6 +785,9 @@ fn expected_magic_prefix(ext: &str) -> Option<&'static [u8]> {
 
 fn is_volatile_journal_path(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_ascii_lowercase();
+    if lower.contains("/documents/") || lower.contains("\\documents\\") {
+        return false;
+    }
     lower.contains("/downloads/")
         || lower.contains("\\downloads\\")
         || lower.starts_with("/tmp/")
