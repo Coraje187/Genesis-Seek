@@ -723,20 +723,59 @@ const RANSOMWARE_EXTENSIONS: &[&str] = &[
 ];
 
 const JOURNALED_DOC_EXTENSIONS: &[&str] = &[
-    "txt", "md", "csv", "json", "docx", "xlsx", "pptx", "pdf", "rtf", "odt", "ods",
+    "txt", "md", "csv", "json", "docx", "xlsx", "pptx", "pdf", "rtf", "odt", "ods", "sqlite",
+    "db", "jpg", "jpeg", "png", "kdbx", "rs", "py", "js", "ts", "c", "cpp", "go",
 ];
 
+const MAX_PROTECTED_SHADOW_BYTES: usize = 48 * 1024 * 1024;
+const MAX_VOLATILE_SHADOW_BYTES: usize = 16 * 1024 * 1024;
+const MAX_VOLATILE_SHADOW_FILES: usize = 16;
+
+/// Expected leading magic bytes for structured document, database, and media formats.
+/// Used to detect intermittent ransomware encryption (e.g. LockBit 3.0 / Akira encrypting
+/// only the first 4 KB while keeping whole-file Shannon entropy below 7.20).
+fn expected_magic_prefix(ext: &str) -> Option<&'static [u8]> {
+    match ext.to_ascii_lowercase().as_str() {
+        "pdf" => Some(b"%PDF-"),
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" => Some(b"PK\x03\x04"),
+        "sqlite" | "db" => Some(b"SQLite format 3\0"),
+        "png" => Some(b"\x89PNG\r\n\x1a\n"),
+        "jpg" | "jpeg" => Some(b"\xFF\xD8\xFF"),
+        "kdbx" => Some(b"\x03\xD9\xA2\x9A"),
+        "rtf" => Some(b"{\\rtf"),
+        _ => None,
+    }
+}
+
+fn is_volatile_journal_path(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    lower.contains("/downloads/")
+        || lower.contains("\\downloads\\")
+        || lower.starts_with("/tmp/")
+        || lower.starts_with("/var/tmp/")
+        || lower.starts_with("/dev/shm/")
+        || lower.contains("\\appdata\\local\\temp\\")
+        || lower.contains("\\windows\\temp\\")
+}
+
 /// Kaspersky-style System Watcher pre-encryption shadow journal and automatic file rollback engine.
-/// Keeps bounded in-memory snapshots of user documents so in-place high-entropy encryption or
-/// `.locked`/`.encrypted` ransomware renames can be automatically reverted to their clean state.
+/// Keeps partitioned in-memory snapshots (48 MB reserved for protected user documents; 16 MB capped
+/// for volatile Downloads/Temp files) so intermittent magic-byte corruption, high-entropy encryption,
+/// or `.locked`/`.encrypted` ransomware renames can be automatically reverted without volatile-flood eviction.
 pub struct SystemWatcherJournal {
-    snapshots: HashMap<PathBuf, Vec<u8>>,
+    protected_snapshots: HashMap<PathBuf, Vec<u8>>,
+    protected_bytes: usize,
+    volatile_snapshots: HashMap<PathBuf, Vec<u8>>,
+    volatile_bytes: usize,
 }
 
 impl SystemWatcherJournal {
     pub fn new() -> Self {
         Self {
-            snapshots: HashMap::with_capacity(MAX_SHADOW_FILES),
+            protected_snapshots: HashMap::with_capacity(MAX_SHADOW_FILES),
+            protected_bytes: 0,
+            volatile_snapshots: HashMap::with_capacity(MAX_VOLATILE_SHADOW_FILES),
+            volatile_bytes: 0,
         }
     }
 
@@ -752,13 +791,57 @@ impl SystemWatcherJournal {
             .any(|e| ext.eq_ignore_ascii_case(e))
     }
 
+    fn get_snapshot(&self, path: &Path) -> Option<&Vec<u8>> {
+        self.protected_snapshots
+            .get(path)
+            .or_else(|| self.volatile_snapshots.get(path))
+    }
+
+    fn insert_snapshot(&mut self, path: PathBuf, bytes: Vec<u8>) -> bool {
+        let len = bytes.len();
+        if is_volatile_journal_path(&path) {
+            if let Some(prev) = self.volatile_snapshots.remove(&path) {
+                self.volatile_bytes = self.volatile_bytes.saturating_sub(prev.len());
+            }
+            if len > MAX_VOLATILE_SHADOW_BYTES {
+                return false;
+            }
+            // Evict only from the volatile pool — never touch protected user documents.
+            while self.volatile_snapshots.len() >= MAX_VOLATILE_SHADOW_FILES
+                || self.volatile_bytes + len > MAX_VOLATILE_SHADOW_BYTES
+            {
+                let Some(evict_key) = self.volatile_snapshots.keys().next().cloned() else {
+                    break;
+                };
+                if let Some(removed) = self.volatile_snapshots.remove(&evict_key) {
+                    self.volatile_bytes = self.volatile_bytes.saturating_sub(removed.len());
+                }
+            }
+            self.volatile_bytes += len;
+            self.volatile_snapshots.insert(path, bytes);
+            true
+        } else {
+            if let Some(prev) = self.protected_snapshots.remove(&path) {
+                self.protected_bytes = self.protected_bytes.saturating_sub(prev.len());
+            }
+            if self.protected_snapshots.len() < MAX_SHADOW_FILES
+                && self.protected_bytes + len <= MAX_PROTECTED_SHADOW_BYTES
+            {
+                self.protected_bytes += len;
+                self.protected_snapshots.insert(path, bytes);
+                return true;
+            }
+            false
+        }
+    }
+
     /// Snapshot clean user documents in `dir` up to `MAX_SHADOW_FILES`.
     pub fn seed_directory(&mut self, dir: &Path) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
-            if self.snapshots.len() >= MAX_SHADOW_FILES {
+            if self.protected_snapshots.len() >= MAX_SHADOW_FILES {
                 break;
             }
             let p = entry.path();
@@ -785,21 +868,25 @@ impl SystemWatcherJournal {
         let Ok(bytes) = fs::read(path) else {
             return false;
         };
-        if scanner::calculate_entropy(&bytes) >= 6.8 {
+
+        // Structured binary formats (.pdf, .docx, .xlsx, .png, .jpg, .kdbx, .sqlite) are naturally
+        // high-entropy due to compression; validate their magic header instead of rejecting on entropy.
+        if let Some(magic) = expected_magic_prefix(ext) {
+            if !bytes.starts_with(magic) {
+                return false;
+            }
+        } else if scanner::calculate_entropy(&bytes) >= 6.8 {
             return false;
         }
-        if self.snapshots.len() < MAX_SHADOW_FILES || self.snapshots.contains_key(path) {
-            self.snapshots.insert(path.to_path_buf(), bytes);
-            return true;
-        }
-        false
+
+        self.insert_snapshot(path.to_path_buf(), bytes)
     }
 
     /// Inspect a created or modified file event:
-    /// - If `mutated_path` has a known ransomware extension (`report.txt.locked`) and the base path (`report.txt`)
-    ///   is in the shadow journal, restores `report.txt` and removes the `.locked` ciphertext file.
-    /// - If `mutated_path` is a journaled document whose content was overwritten with high-entropy ciphertext
-    ///   ($H \ge 7.20$ on $\ge 64$ bytes while the baseline had $H < 6.5$), automatically writes the clean snapshot back.
+    /// - Case 1: Known ransomware extension appended (`report.txt.locked`) -> restore clean snapshot & delete ciphertext.
+    /// - Case 2a: Magic-byte header corruption on a known format (`.pdf`, `.docx`, `.xlsx`, `.sqlite`, `.png`, `.jpg`, `.kdbx`)
+    ///   -> catches LockBit 3.0 / Akira intermittent encryption even when whole-file entropy stays below 7.20.
+    /// - Case 2b: In-place high-entropy overwrite ($H \ge 7.20$ on $\ge 64$ bytes while baseline had $H < 6.5$).
     pub fn inspect_and_rollback_mutation(
         &mut self,
         mutated_path: &Path,
@@ -812,7 +899,7 @@ impl SystemWatcherJournal {
         // Case 1: Ransomware extension appended (e.g. "notes.txt.locked" or "budget.xlsx.lockbit")
         if Self::is_ransomware_ext(ext) {
             let orig_path = mutated_path.with_extension("");
-            if let Some(clean_bytes) = self.snapshots.get(&orig_path).cloned() {
+            if let Some(clean_bytes) = self.get_snapshot(&orig_path).cloned() {
                 let _ = fs::write(&orig_path, &clean_bytes);
                 if mutated_path != orig_path {
                     let _ = fs::remove_file(mutated_path);
@@ -829,12 +916,33 @@ impl SystemWatcherJournal {
             }
         }
 
-        // Case 2: In-place overwrite of a tracked document with high-entropy ciphertext
-        if let Some(clean_bytes) = self.snapshots.get(mutated_path).cloned() {
+        // Case 2: In-place overwrite of a tracked document
+        if let Some(clean_bytes) = self.get_snapshot(mutated_path).cloned() {
             if let Ok(current_bytes) = fs::read(mutated_path) {
                 if current_bytes == clean_bytes {
                     return None;
                 }
+
+                // Case 2a: Magic-byte header corruption (catches intermittent / partial encryption)
+                if let Some(magic) = expected_magic_prefix(ext) {
+                    if clean_bytes.starts_with(magic)
+                        && current_bytes.len() >= magic.len()
+                        && !current_bytes.starts_with(magic)
+                    {
+                        let _ = fs::write(mutated_path, &clean_bytes);
+                        return Some((
+                            mutated_path.to_path_buf(),
+                            format!(
+                                "Magic-byte header corruption (intermittent ransomware encryption) on .{} file {}; rolled back to clean snapshot ({} bytes)",
+                                ext,
+                                mutated_path.display(),
+                                clean_bytes.len()
+                            ),
+                        ));
+                    }
+                }
+
+                // Case 2b: High-entropy overwrite
                 let old_entropy = scanner::calculate_entropy(&clean_bytes);
                 let new_entropy = scanner::calculate_entropy(&current_bytes);
                 if current_bytes.len() >= 64 && old_entropy < 6.5 && new_entropy >= 7.20 {
@@ -850,13 +958,18 @@ impl SystemWatcherJournal {
                         ),
                     ));
                 }
-                // Normal user edit (low/moderate entropy): update baseline snapshot
+
+                // Normal user edit: update baseline snapshot
+                let valid_edit = if let Some(magic) = expected_magic_prefix(ext) {
+                    current_bytes.starts_with(magic)
+                } else {
+                    new_entropy < 6.8
+                };
                 if !current_bytes.is_empty()
                     && (current_bytes.len() as u64) <= MAX_SHADOW_FILE_BYTES
-                    && new_entropy < 6.8
+                    && valid_edit
                 {
-                    self.snapshots
-                        .insert(mutated_path.to_path_buf(), current_bytes);
+                    let _ = self.insert_snapshot(mutated_path.to_path_buf(), current_bytes);
                 }
             }
             return None;
@@ -1088,8 +1201,76 @@ fn is_valid_loopback_host(host: &str) -> bool {
     let lower = host.trim().to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "127.0.0.1:49152" | "localhost:49152" | "127.0.0.1" | "localhost"
+        "127.0.0.1:49152" | "localhost:49152" | "127.0.0.1" | "localhost" | "[::1]:49152" | "[::1]"
     )
+}
+
+/// Returns the owner-only (`0600`) runtime path where the per-boot 256-bit gateway bearer token is written.
+pub fn gateway_token_file_path() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+            let dir = PathBuf::from(runtime_dir);
+            if dir.is_dir() {
+                return dir.join("genesis-seek.token");
+            }
+        }
+        app_config_dir().join("gateway.token")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        dirs::data_local_dir()
+            .unwrap_or_else(app_config_dir)
+            .join("genesis-seek")
+            .join("gateway.token")
+    }
+}
+
+/// Per-boot 256-bit random bearer token for authenticating local `/gateway/*` and `/audit` IPC clients.
+static GATEWAY_BOOT_TOKEN: Lazy<String> = Lazy::new(|| {
+    use rand::{rngs::OsRng, RngCore};
+    let mut raw = [0u8; 32];
+    OsRng.fill_bytes(&mut raw);
+    let token = hex::encode(raw);
+    let path = gateway_token_file_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if fs::write(&path, format!("{}\n", token)).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+    }
+    token
+});
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn has_valid_gateway_token(req: &str) -> bool {
+    let expected = GATEWAY_BOOT_TOKEN.as_bytes();
+    if let Some(auth) = header_value(req, "authorization") {
+        if let Some(bearer) = auth
+            .strip_prefix("Bearer ")
+            .or_else(|| auth.strip_prefix("bearer "))
+        {
+            return constant_time_eq(bearer.trim().as_bytes(), expected);
+        }
+    }
+    if let Some(tok) = header_value(req, "x-genesis-seek-token") {
+        return constant_time_eq(tok.trim().as_bytes(), expected);
+    }
+    false
 }
 
 fn extract_http_body(stream: &mut std::net::TcpStream, initial: &[u8]) -> Vec<u8> {
@@ -1125,21 +1306,23 @@ fn handle_bridge_connection(
     let first_line = req.lines().next().unwrap_or("");
 
     if first_line.starts_with("OPTIONS ") {
-        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Genesis-Seek-Client, X-Filename\r\nConnection: close\r\n\r\n";
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Genesis-Seek-Token, X-Genesis-Seek-Client, X-Filename\r\nConnection: close\r\n\r\n";
         let _ = stream.write_all(resp.as_bytes());
         return;
     }
 
-    if let Some(host) = header_value(&req, "host") {
-        if !is_valid_loopback_host(host) {
-            let resp = http_json(
-                "403 Forbidden",
-                r#"{"error":"Rejected non-loopback Host header (DNS-rebinding protection)"}"#,
-                false,
-            );
-            let _ = stream.write_all(resp.as_bytes());
-            return;
-        }
+    // Mandatory Host header validation (blocks DNS rebinding and Host-less HTTP/1.0 smuggling)
+    let host_ok = header_value(&req, "host")
+        .map(is_valid_loopback_host)
+        .unwrap_or(false);
+    if !host_ok {
+        let resp = http_json(
+            "403 Forbidden",
+            r#"{"error":"Rejected missing or non-loopback Host header (DNS-rebinding protection)"}"#,
+            false,
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        return;
     }
 
     let is_untrusted_web_origin = match header_value(&req, "origin") {
@@ -1350,11 +1533,11 @@ fn handle_bridge_connection(
             )
         }
     } else if target.starts_with("/gateway/scan-email") {
-        let has_client_hdr = header_value(&req, "x-genesis-seek-client").is_some();
-        if restrict_sensitive_endpoint || !has_client_hdr {
+        let valid_token = has_valid_gateway_token(&req);
+        if restrict_sensitive_endpoint || !valid_token {
             http_json(
                 "403 Forbidden",
-                r#"{"error":"Access denied: Mail Gateway requires local client header (X-Genesis-Seek-Client) and non-cross-site origin"}"#,
+                r#"{"error":"Access denied: Mail Gateway requires per-boot 256-bit Bearer token (Authorization: Bearer <token> or X-Genesis-Seek-Token)"}"#,
                 false,
             )
         } else if !threat_intel_and_net::is_http_gateway_enabled() {
@@ -1386,11 +1569,11 @@ fn handle_bridge_connection(
             )
         }
     } else if target.starts_with("/gateway/scan-stream") {
-        let has_client_hdr = header_value(&req, "x-genesis-seek-client").is_some();
-        if restrict_sensitive_endpoint || !has_client_hdr {
+        let valid_token = has_valid_gateway_token(&req);
+        if restrict_sensitive_endpoint || !valid_token {
             http_json(
                 "403 Forbidden",
-                r#"{"error":"Access denied: Stream Gateway requires local client header (X-Genesis-Seek-Client) and non-cross-site origin"}"#,
+                r#"{"error":"Access denied: Stream Gateway requires per-boot 256-bit Bearer token (Authorization: Bearer <token> or X-Genesis-Seek-Token)"}"#,
                 false,
             )
         } else if !threat_intel_and_net::is_http_gateway_enabled() {
@@ -1432,10 +1615,11 @@ fn handle_bridge_connection(
             http_json("200 OK", include_str!("../../sentinel_profile.json"), false)
         }
     } else if target.starts_with("/audit") {
-        if restrict_sensitive_endpoint {
+        let valid_token = has_valid_gateway_token(&req);
+        if restrict_sensitive_endpoint || !valid_token {
             http_json(
                 "403 Forbidden",
-                r#"{"error":"Access denied: system audit restricted to local clients"}"#,
+                r#"{"error":"Access denied: system audit requires per-boot 256-bit Bearer token"}"#,
                 false,
             )
         } else {
@@ -1447,18 +1631,30 @@ fn handle_bridge_connection(
             )
         }
     } else {
-        http_json(
-            "200 OK",
-            r#"{"service":"Genesis Seek Browser, Mail & Stream Gateway Bridge","status":"active","version":"v0.4.4 Enterprise","app_version":"0.4.4","extension_version":"0.4.4","latest_extension_version":"0.4.4","mail_gateway":"active","stream_gateway":"active","protection_health":100}"#,
-            true,
-        )
+        let status_payload = serde_json::json!({
+            "service": "Genesis Seek Browser, Mail & Stream Gateway Bridge",
+            "status": "active",
+            "version": "v0.4.5 Enterprise",
+            "app_version": "0.4.5",
+            "extension_version": "0.4.4",
+            "latest_extension_version": "0.4.4",
+            "mail_gateway": "active",
+            "stream_gateway": "active",
+            "gateway_auth": "per-boot-256bit-token",
+            "vault_key_protection": quarantine::vault_key_protection_status(),
+            "protection_health": 100
+        });
+        http_json("200 OK", &status_payload.to_string(), true)
     };
     let _ = stream.write_all(response.as_bytes());
 }
 
 /// Local HTTP bridge so the browser extension can query URL verdicts.
-/// Bound to loopback only; enforces Host/Origin/Sec-Fetch-Site validation and a bounded worker pool.
+/// Bound to loopback only; enforces mandatory Host/Origin/Sec-Fetch-Site validation,
+/// per-boot 256-bit bearer token on `/gateway/*` & `/audit`, and a bounded worker pool.
 pub fn spawn_browser_guard_bridge() {
+    // Eagerly initialize & persist the per-boot 256-bit token (0600) on startup
+    let _ = GATEWAY_BOOT_TOKEN.len();
     thread::spawn(move || {
         let listener = match TcpListener::bind(BRIDGE_ADDR) {
             Ok(l) => {
@@ -1592,5 +1788,69 @@ mod tests {
         assert_eq!(std::fs::read(&doc_path).unwrap(), updated_clean);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shadow_journal_catches_intermittent_magic_byte_corruption_and_resists_volatile_flush() {
+        let base = std::env::temp_dir().join(format!("gs_magic_test_{}", uuid::Uuid::new_v4()));
+        let docs_dir = base.join("Documents");
+        let downloads_dir = base.join("Downloads");
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::create_dir_all(&downloads_dir).unwrap();
+
+        // Create a realistic 16 KB PDF (valid %PDF- header + low-entropy padding)
+        let pdf_path = docs_dir.join("tax_return.pdf");
+        let mut clean_pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n".to_vec();
+        clean_pdf.extend(std::iter::repeat(b'A').take(16_384));
+        std::fs::write(&pdf_path, &clean_pdf).unwrap();
+
+        let mut journal = SystemWatcherJournal::new();
+        assert!(journal.try_snapshot_clean_file(&pdf_path));
+
+        // Flood volatile Downloads folder with 30 dummy files to try to flush the ring buffer
+        for i in 0..30 {
+            let dummy = downloads_dir.join(format!("flood_{}.txt", i));
+            std::fs::write(&dummy, format!("dummy volatile payload {}", i)).unwrap();
+            let _ = journal.inspect_and_rollback_mutation(&dummy);
+        }
+
+        // Simulate LockBit 3.0 / Akira intermittent encryption: encrypt ONLY the first 64 bytes
+        // so whole-file Shannon entropy stays very low (< 1.5), far below 7.20!
+        let mut partial_encrypted = clean_pdf.clone();
+        for b in &mut partial_encrypted[..64] {
+            *b ^= 0xA5;
+        }
+        std::fs::write(&pdf_path, &partial_encrypted).unwrap();
+
+        let (restored, reason) = journal
+            .inspect_and_rollback_mutation(&pdf_path)
+            .expect("Intermittent magic-byte corruption must trigger rollback even after volatile flood");
+        assert_eq!(restored, pdf_path);
+        assert!(reason.contains("Magic-byte header corruption"));
+        assert_eq!(std::fs::read(&pdf_path).unwrap(), clean_pdf);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ipc_gateway_enforces_loopback_host_and_per_boot_bearer_token() {
+        assert!(is_valid_loopback_host("127.0.0.1:49152"));
+        assert!(is_valid_loopback_host("localhost:49152"));
+        assert!(!is_valid_loopback_host("evil.rebind.attacker.com:49152"));
+        assert!(!is_valid_loopback_host("127.0.0.1.evil.com"));
+
+        let tok = GATEWAY_BOOT_TOKEN.as_str();
+        assert_eq!(tok.len(), 64, "256-bit hex bearer token must be 64 hex chars");
+
+        let valid_req = format!(
+            "POST /gateway/scan-email HTTP/1.1\r\nHost: 127.0.0.1:49152\r\nAuthorization: Bearer {}\r\n\r\n",
+            tok
+        );
+        let spoofed_static_req = "POST /gateway/scan-email HTTP/1.1\r\nHost: 127.0.0.1:49152\r\nX-Genesis-Seek-Client: BrowserGuard\r\n\r\n";
+        let wrong_tok_req = "POST /gateway/scan-email HTTP/1.1\r\nHost: 127.0.0.1:49152\r\nAuthorization: Bearer 0000000000000000000000000000000000000000000000000000000000000000\r\n\r\n";
+
+        assert!(has_valid_gateway_token(&valid_req));
+        assert!(!has_valid_gateway_token(spoofed_static_req));
+        assert!(!has_valid_gateway_token(wrong_tok_req));
     }
 }

@@ -685,6 +685,27 @@ pub(crate) fn parse_yara_rules_from_source(src: &str, out: &mut Vec<CompiledYara
     }
 }
 
+/// Detect YARA constructs that are outside the pure-Rust engine's supported subset
+/// (string literals, regexes, hex byte patterns, and `any`/`all`/`N of them` conditions)
+/// so external community rulesets never silently skip without notifying the user.
+pub fn detect_unsupported_yara_constructs(src: &str) -> Vec<&'static str> {
+    let mut unsupported = Vec::new();
+    let checks: &[(&str, &str)] = &[
+        ("import \"pe\"", "import \"pe\" module"),
+        ("import \"elf\"", "import \"elf\" module"),
+        ("pe.imphash", "pe.imphash()"),
+        ("filesize", "filesize condition"),
+        ("uint16(", "uint16() offset read"),
+        ("uint32(", "uint32() offset read"),
+    ];
+    for &(needle, label) in checks {
+        if src.contains(needle) {
+            unsupported.push(label);
+        }
+    }
+    unsupported
+}
+
 /// Parse `.yar` / `.yara` rule files from `rules/` into `CompiledYaraRule` patterns.
 pub fn load_yara_rules_from_dir(rules_dir: &Path) -> Vec<CompiledYaraRule> {
     let mut rules = Vec::new();
@@ -707,6 +728,14 @@ pub fn load_yara_rules_from_dir(rules_dir: &Path) -> Vec<CompiledYaraRule> {
                 && fname != "cve_sentinel_heuristics.yar"
             {
                 if let Ok(text) = fs::read_to_string(&p) {
+                    let unsupported = detect_unsupported_yara_constructs(&text);
+                    if !unsupported.is_empty() {
+                        eprintln!(
+                            "[Genesis Seek YARA] Warning: {} uses unsupported YARA constructs ({}) — only literal/regex/hex patterns & any/all/N of them are evaluated.",
+                            fname,
+                            unsupported.join(", ")
+                        );
+                    }
                     raw_sources.push(text);
                 }
             }

@@ -1,11 +1,20 @@
 [package]
 name = "genesis-seek"
-version = "0.4.4"
+version = "0.4.5"
+default-run = "genesis-seek"
 description = "Genesis Seek - Cross-Platform Endpoint Scanner, Pre-Execution Guard & Browser Protection Suite"
 authors = ["Genesis Grid Labs"]
 license = "MIT"
 repository = "https://github.com/Coraje187/Genesis-Seek"
 edition = "2021"
+
+[[bin]]
+name = "genesis-seek"
+path = "src/main.rs"
+
+[[bin]]
+name = "genesis-seekd"
+path = "src/bin/genesis_seekd.rs"
 
 [build-dependencies]
 tauri-build = { version = "2.0", features = [] }

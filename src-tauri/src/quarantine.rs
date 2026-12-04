@@ -56,26 +56,308 @@ fn get_vault_key_path() -> PathBuf {
     get_quarantine_dir().join("vault.key")
 }
 
-/// Load or generate a persistent 256-bit (32-byte) ChaCha20-Poly1305 vault key.
-fn load_or_create_vault_key() -> Result<[u8; 32], String> {
-    let key_path = get_vault_key_path();
-    if key_path.exists() {
-        if let Ok(hex_str) = fs::read_to_string(&key_path) {
+#[cfg(target_os = "windows")]
+fn get_dpapi_vault_key_path() -> PathBuf {
+    get_quarantine_dir().join("vault.key.dpapi")
+}
+
+static VAULT_KEY_BACKEND: Lazy<Mutex<String>> =
+    Lazy::new(|| Mutex::new("Uninitialized".to_string()));
+
+fn set_vault_key_backend(label: &str) {
+    if let Ok(mut g) = VAULT_KEY_BACKEND.lock() {
+        *g = label.to_string();
+    }
+}
+
+/// Returns the active storage backend protecting the 256-bit `.gvault` master key
+/// (e.g. `"Windows DPAPI (CryptProtectData)"`, `"Linux Secret Service"`, `"Linux Kernel Keyring (keyctl)"`,
+/// or `"Disk Fallback (0600 — OS Keyring Unavailable)"`).
+pub fn vault_key_protection_status() -> String {
+    VAULT_KEY_BACKEND
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "Unknown".to_string())
+}
+
+#[cfg(target_os = "windows")]
+mod win_dpapi {
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const DataBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut std::ffi::c_void,
+            p_prompt_struct: *mut std::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            p_data_in: *const DataBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const DataBlob,
+            pv_reserved: *mut std::ffi::c_void,
+            p_prompt_struct: *mut std::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    pub fn protect(plain: &[u8]) -> Option<Vec<u8>> {
+        let mut input = plain.to_vec();
+        let in_blob = DataBlob {
+            cb_data: input.len() as u32,
+            pb_data: input.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return None;
+        }
+        let result =
+            unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec() };
+        unsafe {
+            LocalFree(out_blob.pb_data as *mut std::ffi::c_void);
+        }
+        Some(result)
+    }
+
+    pub fn unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
+        let mut input = cipher.to_vec();
+        let in_blob = DataBlob {
+            cb_data: input.len() as u32,
+            pb_data: input.as_mut_ptr(),
+        };
+        let mut out_blob = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return None;
+        }
+        let result =
+            unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec() };
+        unsafe {
+            LocalFree(out_blob.pb_data as *mut std::ffi::c_void);
+        }
+        Some(result)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_keyring_lookup() -> Option<([u8; 32], &'static str)> {
+    // 1. Try Freedesktop Secret Service (secret-tool)
+    if let Ok(out) = std::process::Command::new("secret-tool")
+        .args(["lookup", "application", "genesis-seek", "key", "gvault-master"])
+        .output()
+    {
+        if out.status.success() {
+            let hex_str = String::from_utf8_lossy(&out.stdout);
             if let Ok(decoded) = hex::decode(hex_str.trim()) {
                 if decoded.len() == 32 {
                     let mut arr = [0u8; 32];
                     arr.copy_from_slice(&decoded);
+                    return Some((arr, "Linux Secret Service"));
+                }
+            }
+        }
+    }
+    // 2. Try Linux kernel user keyring (keyctl)
+    if let Ok(out) = std::process::Command::new("keyctl")
+        .args(["search", "@u", "user", "genesis-seek-gvault"])
+        .output()
+    {
+        if out.status.success() {
+            let key_id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !key_id.is_empty() {
+                if let Ok(pipe_out) = std::process::Command::new("keyctl")
+                    .args(["pipe", &key_id])
+                    .output()
+                {
+                    if pipe_out.status.success() {
+                        let hex_str = String::from_utf8_lossy(&pipe_out.stdout);
+                        if let Ok(decoded) = hex::decode(hex_str.trim()) {
+                            if decoded.len() == 32 {
+                                let mut arr = [0u8; 32];
+                                arr.copy_from_slice(&decoded);
+                                return Some((arr, "Linux Kernel Keyring (keyctl)"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_keyring_store(hex_key: &str) -> Option<&'static str> {
+    use std::io::Write;
+    // 1. Try Freedesktop Secret Service (secret-tool)
+    if let Ok(mut child) = std::process::Command::new("secret-tool")
+        .args([
+            "store",
+            "--label=Genesis Seek Quarantine Vault Key",
+            "application",
+            "genesis-seek",
+            "key",
+            "gvault-master",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(hex_key.as_bytes());
+        }
+        if child.wait().map(|s| s.success()).unwrap_or(false) {
+            return Some("Linux Secret Service");
+        }
+    }
+    // 2. Try Linux kernel user keyring (keyctl)
+    if let Ok(mut child) = std::process::Command::new("keyctl")
+        .args(["padd", "user", "genesis-seek-gvault", "@u"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(hex_key.as_bytes());
+        }
+        if child.wait().map(|s| s.success()).unwrap_or(false) {
+            return Some("Linux Kernel Keyring (keyctl)");
+        }
+    }
+    None
+}
+
+/// Load or generate a persistent 256-bit (32-byte) ChaCha20-Poly1305 vault key,
+/// preferring OS-bound key storage (Windows DPAPI / Linux Secret Service / keyctl)
+/// and falling back to an owner-only `0600` key file if unavailable.
+fn load_or_create_vault_key() -> Result<[u8; 32], String> {
+    let legacy_path = get_vault_key_path();
+
+    // 1. Try OS-bound storage first
+    #[cfg(target_os = "windows")]
+    {
+        let dpapi_path = get_dpapi_vault_key_path();
+        if dpapi_path.exists() {
+            if let Ok(cipher) = fs::read(&dpapi_path) {
+                if let Some(plain) = win_dpapi::unprotect(&cipher) {
+                    if plain.len() == 32 {
+                        let mut arr = [0u8; 32];
+                        arr.copy_from_slice(&plain);
+                        set_vault_key_backend("Windows DPAPI (CryptProtectData)");
+                        return Ok(arr);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some((key_arr, backend)) = linux_keyring_lookup() {
+            set_vault_key_backend(backend);
+            return Ok(key_arr);
+        }
+    }
+
+    // 2. Migrate any existing plaintext legacy `vault.key` into OS keyring/DPAPI if available
+    if legacy_path.exists() {
+        if let Ok(hex_str) = fs::read_to_string(&legacy_path) {
+            if let Ok(decoded) = hex::decode(hex_str.trim()) {
+                if decoded.len() == 32 {
+                    let mut arr = [0u8; 32];
+                    arr.copy_from_slice(&decoded);
+
+                    #[cfg(target_os = "windows")]
+                    if let Some(protected) = win_dpapi::protect(&arr) {
+                        if fs::write(get_dpapi_vault_key_path(), protected).is_ok() {
+                            let _ = fs::remove_file(&legacy_path);
+                            set_vault_key_backend("Windows DPAPI (CryptProtectData)");
+                            return Ok(arr);
+                        }
+                    }
+
+                    #[cfg(target_os = "linux")]
+                    if let Some(backend) = linux_keyring_store(hex_str.trim()) {
+                        let _ = fs::remove_file(&legacy_path);
+                        set_vault_key_backend(backend);
+                        return Ok(arr);
+                    }
+
+                    restrict_vault_permissions(&legacy_path);
+                    set_vault_key_backend("Disk Fallback (0600 — OS Keyring Unavailable)");
                     return Ok(arr);
                 }
             }
         }
     }
 
+    // 3. Generate a fresh 256-bit key and persist in OS-bound storage (with 0600 disk fallback)
     let mut key_bytes = [0u8; 32];
     OsRng.fill_bytes(&mut key_bytes);
     let encoded = hex::encode(key_bytes);
-    fs::write(&key_path, encoded).map_err(|e| format!("Failed to persist vault key: {}", e))?;
-    restrict_vault_permissions(&key_path);
+
+    #[cfg(target_os = "windows")]
+    if let Some(protected) = win_dpapi::protect(&key_bytes) {
+        if fs::write(get_dpapi_vault_key_path(), protected).is_ok() {
+            set_vault_key_backend("Windows DPAPI (CryptProtectData)");
+            return Ok(key_bytes);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Some(backend) = linux_keyring_store(&encoded) {
+        set_vault_key_backend(backend);
+        return Ok(key_bytes);
+    }
+
+    fs::write(&legacy_path, encoded).map_err(|e| format!("Failed to persist vault key: {}", e))?;
+    restrict_vault_permissions(&legacy_path);
+    set_vault_key_backend("Disk Fallback (0600 — OS Keyring Unavailable)");
     Ok(key_bytes)
 }
 

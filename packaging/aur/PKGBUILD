@@ -1,0 +1,30 @@
+# Maintainer: Genesis Grid Labs <coraje187@users.noreply.github.com>
+pkgname=genesis-seek-bin
+pkgver=0.4.5
+pkgrel=1
+pkgdesc="Lightweight cross-platform endpoint scanner, ransomware shadow-journal rollback, system posture audit & browser guard"
+arch=('x86_64')
+url="https://github.com/Coraje187/Genesis-Seek"
+license=('MIT')
+depends=('gtk3' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'openssl')
+optdepends=(
+  'clamav: optional local clamd multi-million signature integration'
+  'libsecret: Freedesktop Secret Service keyring backing for .gvault master key'
+  'keyutils: Linux kernel keyring backing for .gvault master key'
+)
+provides=('genesis-seek')
+conflicts=('genesis-seek')
+source=(
+  "genesis-seek-v${pkgver}-linux-x86_64.tar.gz::https://github.com/Coraje187/Genesis-Seek/releases/download/v${pkgver}/genesis-seek-v${pkgver}-linux-x86_64.tar.gz"
+  "LICENSE::https://raw.githubusercontent.com/Coraje187/Genesis-Seek/v${pkgver}/LICENSE"
+)
+# Update sha256sums from the Cosign-signed SHA256SUMS.txt on each release
+sha256sums=('SKIP' 'SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/genesis-seek" "${pkgdir}/usr/bin/genesis-seek"
+  if [[ -f "${srcdir}/genesis-seekd" ]]; then
+    install -Dm755 "${srcdir}/genesis-seekd" "${pkgdir}/usr/bin/genesis-seekd"
+  fi
+  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

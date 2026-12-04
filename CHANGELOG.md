@@ -5,6 +5,27 @@
 
 ---
 
+## [v0.4.5 Enterprise] — 2026-12-04
+### IPC Bearer Auth, OS Keyring Vault, Intermittent Ransomware Rollback, `genesis-seekd`, Cosign & AUR `PKGBUILD`
+
+#### 🔐 Local IPC Authentication & OS-Bound Vault Keys
+- **Per-Boot 256-Bit IPC Bearer Token (`src-tauri/src/realtime_shield.rs`)**:
+  - Replaced static header authentication on `/gateway/scan-email`, `/gateway/scan-stream`, and `/audit` with a per-boot random 256-bit bearer token written `0600` to `/run/user/$UID/genesis-seek.token` (Linux) or `%LOCALAPPDATA%\genesis-seek\gateway.token` (Windows), checked in constant time.
+  - Enforced mandatory loopback `Host:` header validation on all bridge requests to block DNS rebinding.
+- **OS Keyring & DPAPI `.gvault` Key Protection (`src-tauri/src/quarantine.rs`)**:
+  - Wraps the 256-bit ChaCha20-Poly1305 quarantine master key via **Windows DPAPI (`CryptProtectData`)** and **Linux Secret Service (`secret-tool`) / Kernel Keyring (`keyctl`)**, automatically migrating legacy plaintext `vault.key` files and reporting active backend status on `/status`.
+
+#### 🛡️ Ransomware Shadow-Journal Evasion Hardening (`src-tauri/src/realtime_shield.rs`)
+- **Magic-Byte Intermittent Encryption Rollback:** Detects corrupted format headers (`.pdf`, `.docx`/`.xlsx`/`.pptx`/`.odt`, `.sqlite`/`.db`, `.png`, `.jpg`, `.kdbx`, `.rtf`) to catch LockBit 3.0 / Akira partial encryption even when whole-file Shannon entropy remains below 7.20.
+- **Partitioned 64 MB Ring Buffer:** Reserves 48 MB for protected user documents and caps volatile `Downloads`/`Temp` snapshots at 16 MB so dummy-file floods cannot evict real user documents.
+
+#### 🐧 Privilege Separation, Supply-Chain Trust & YARA Transparency
+- **Headless Linux `fanotify` Daemon (`genesis-seekd`):** Added `src-tauri/src/bin/genesis_seekd.rs` and `packaging/genesis-seekd.service` communicating over a root-owned Unix domain socket with `SO_PEERCRED` peer verification.
+- **Sigstore Cosign & Arch/CachyOS AUR:** Added keyless Sigstore Cosign signing of `SHA256SUMS.txt` (`SHA256SUMS.txt.sig` + `.pem`) in GitHub Actions and shipped `packaging/aur/PKGBUILD` (`genesis-seek-bin`).
+- **YARA Syntax Diagnostics (`src-tauri/src/scanner.rs`):** Emits explicit warnings when external community `.yar` files use unsupported constructs (`import "pe"`, `import "elf"`, `pe.imphash()`, `filesize`, `uint16()`/`uint32()`).
+
+---
+
 ## [v0.4.4 Enterprise] — 2026-12-04
 ### Toggleable Ad & Tracker Blocker (Browser Guard) + Unified v0.4.4 Desktop & Extension Sync
 

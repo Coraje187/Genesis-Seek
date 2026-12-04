@@ -40,45 +40,41 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.4' }}
+          tag_name: ${{ github.ref_name || 'v0.4.5' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            ## 🛡️ Genesis Seek Enterprise v0.4.4 — Toggleable Ad & Tracker Blocker + Unified Desktop & Extension Sync
+            ## 🛡️ Genesis Seek Enterprise v0.4.5 — IPC Bearer Auth, OS Keyring Vault, Intermittent Ransomware Rollback, `genesis-seekd` & Cosign Supply-Chain Trust
 
-            ### 🚀 What's New in v0.4.4:
-            * **Toggleable Ad & Tracker Blocker in Browser Guard (`browser-extension/` & `browser-extension-chromium/`)**:
-              - Built-in Manifest V3 `DeclarativeNetRequest` Ad & Tracker Blocker (`adblock_rules.json` / `genesis_seek_adblock`) with **zero new browser permissions** — blocks 40 major ad networks, malvertising/popunder providers, and trackers natively.
-              - **Master ON/OFF Switch** and **Per-Site Pause / Resume** button right in the extension popup, plus live cosmetic ad-banner hiding and `search-ms:` / `file://\\` protocol-link blocking in `content_guard.js`.
-              - Desktop App, Firefox `.xpi`, and Chrome/Edge `.zip` are now all unified on **`v0.4.4`**.
-            * **Includes All v0.4.3 Windows & Linux 2026 CISA KEV Defenses (`process_guard.rs`, `system_audit.rs`, `threat_intel_and_net.rs`)**:
-              - **`CVE-2026-116928` (Windows Search RCE):** Blocks `SearchIndexer.exe`/`SearchProtocolHost.exe`/`SearchFilterHost.exe` spawning shells/LOLBins, blocks malicious `search-ms:` remote UNC queries, and adds opt-in `WSearch` service audit/hardening.
-              - **`CVE-2026-112967` (Xbox Live Networking RCE):** Audits `XboxNetApiSvc` with opt-in 1-click disable (`Start = 4`) and flags WAN Teredo (`:3544`) sockets.
-              - **`CVE-2026-96951` (Windows Shell Cmd Injection) & `CVE-2026-81963` (Update Stack Junction LPE):** Blocks chained LOLBin command injection and `mklink`/junction creation targeting `Windows\Temp`/`SoftwareDistribution`, and audits both directories for anomalous NTFS reparse points.
-              - **`CVE-2026-65660` (SharePoint RCE) & `CVE-2026-125350` / `CVE-2026-87491` (Chromium/Edge XML & V8):** Blocks `w3wp.exe` and Chromium/Edge browser processes spawning shells/LOLBins.
-              - **`CVE-2026-119958` / `CVE-2026-70229` / `CVE-2026-134624` / `CVE-2026-19490` / `CVE-2026-85880`:** Audits LDAP/SMB signing, Vulnerable Driver Blocklist, Defender RTP & Firewall, flags WAN LDAP/LDAPS (`:389`/`:636`), and adds YARA coverage.
-            * **Linux Kernel & Network Services Hardening (`system_audit.rs`, `kernel_defense.rs`, `threat_intel_and_net.rs`, `process_guard.rs`)**:
-              - **`CVE-2026-139281` (IPv6 Netfilter Bypass), `CVE-2026-99362` (NFS2ROOT `:2049`), `CVE-2026-31431` (CopyFail), `CVE-2025-39964` (AF_ALG Race), `CVE-2026-46300` (IPsec ESP), `CVE-2026-53266` (ebtables SNAT), `CVE-2025-39682` (kTLS), `CVE-2026-123158` (OpenSSH `:22`), `CVE-2026-67277` (MikroTik `btest` `:2000`):** Full kernel module / port exposure posture checks, Linux `/proc/net/tcp6` IPv6 socket inspection, `unshare` + `ebtables`/`AF_ALG` process blocking, and opt-in `sysctl` / `/etc/modprobe.d/` blacklisting.
-            * **Self-Hardening Security Fixes (`system_audit.rs`)**:
-              - Eliminated predictable `/tmp` sysctl staging file (CWE-377) and fixed `FIREWALL_ACTIVE` precedence & non-MPTCP KSPP audit bugs.
+            ### 🚀 What's New in v0.4.5:
+            * **Local IPC Authentication & OS-Bound `.gvault` Key Protection (`realtime_shield.rs`, `quarantine.rs`)**:
+              - Replaced static gateway header auth on `/gateway/*` & `/audit` with a **per-boot 256-bit random bearer token** written `0600` to `/run/user/$UID/genesis-seek.token` (Linux) or `%LOCALAPPDATA%\genesis-seek\gateway.token` (Windows), with mandatory loopback `Host:` DNS-rebinding validation.
+              - Bound the 256-bit ChaCha20-Poly1305 `.gvault` master key to **Windows DPAPI (`CryptProtectData`)** and **Linux Secret Service / Kernel Keyring (`keyctl`)** with automatic legacy key migration and `0600` fallback reporting.
+            * **Ransomware Shadow-Journal Evasion Hardening (`realtime_shield.rs`)**:
+              - Added **magic-byte header corruption detection** (`.pdf`, `.docx`/`.xlsx`/`.pptx`/`.odt`, `.sqlite`/`.db`, `.png`, `.jpg`, `.kdbx`, `.rtf`) to catch **LockBit 3.0 / Akira intermittent encryption** immediately even when whole-file entropy stays below 7.20.
+              - Partitioned the 64 MB shadow journal into a **48 MB protected user-document pool** and a **16 MB volatile `Downloads`/`Temp` pool** so volatile dummy-file floods can never evict real user documents.
+            * **Privilege Separation, Supply-Chain Trust & YARA Transparency**:
+              - Added headless **`genesis-seekd`** Linux daemon (`src-tauri/src/bin/genesis_seekd.rs` + `packaging/genesis-seekd.service`) using a root-owned Unix socket with `SO_PEERCRED` verification.
+              - Added keyless **Sigstore Cosign** signing of `SHA256SUMS.txt` (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`) and an Arch / CachyOS **AUR `PKGBUILD`** (`packaging/aur/PKGBUILD`).
+              - Added non-silent YARA syntax diagnostics for external community `.yar` rulesets (`scanner.rs`).
 
-            ### 🌐 Browser Guard Extensions:
+            ### 🌐 Browser Guard Extensions (`v0.4.4`, compatible with Desktop `v0.4.5`):
             * **Google Chrome, Microsoft Edge & Brave:**
-              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.4.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.4.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
+              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.5.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.5.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
             * **Mozilla Firefox:**
-              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
-              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.zip).
+              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
+              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.zip).
 
             ### 🪟 Windows Desktop Application:
-            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/genesis-seek.exe)
-            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.4_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis.Seek_0.4.4_x64-setup.exe)
-            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.4_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis.Seek_0.4.4_x64_en-US.msi)
-            * **Complete Portable Archive:** [`genesis-seek-v0.4.4-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/genesis-seek-v0.4.4-windows-x86_64.zip)
+            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek.exe)
+            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.5_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_x64-setup.exe)
+            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.5_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_x64_en-US.msi)
+            * **Complete Portable Archive:** [`genesis-seek-v0.4.5-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek-v0.4.5-windows-x86_64.zip)
 
             ### 🐧 Linux Desktop Application:
-            * **Standalone AppImage:** [`Genesis-Seek-0.4.4-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-0.4.4-x86_64.AppImage)
-            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.4_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis.Seek_0.4.4_amd64.deb)
-            * **Portable Tarball:** [`genesis-seek-v0.4.4-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/genesis-seek-v0.4.4-linux-x86_64.tar.gz)
+            * **Standalone AppImage:** [`Genesis-Seek-0.4.5-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-0.4.5-x86_64.AppImage)
+            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.5_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_amd64.deb)
+            * **Portable Tarball (includes `genesis-seek` + `genesis-seekd`):** [`genesis-seek-v0.4.5-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek-v0.4.5-linux-x86_64.tar.gz)
             * **1-Line Terminal Installer:** `curl -sSL https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh | bash`
 
             ---
@@ -94,11 +90,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-linux:
-    name: Build Linux Binary, DEB & Tarball
+    name: Build Linux Binary, DEB, Daemon & Cosign Signatures
     runs-on: ubuntu-22.04
     needs: build-windows
     permissions:
       contents: write
+      id-token: write
 
     steps:
       - name: Checkout Repository
@@ -117,21 +114,24 @@ jobs:
         with:
           node-version: 20
 
-      - name: Build Linux Release & DEB/AppImage
+      - name: Install Sigstore Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Build Linux Release, Headless Daemon & DEB/AppImage
         working-directory: src-tauri
         run: |
-          cargo build --release
+          cargo build --release --bins
           npx --yes @tauri-apps/cli@^2.0.0 build --bundles deb,appimage || npx --yes @tauri-apps/cli@^2.0.0 build --bundles deb || true
 
-      - name: Package Standalone Linux Release Assets
+      - name: Package Standalone Linux Release Assets & Sign SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${{ github.ref_name }}"
-          if [ -z "$VER" ]; then VER="v0.4.4"; fi
+          if [ -z "$VER" ]; then VER="v0.4.5"; fi
           CLEAN_VER="${VER#v}"
           TAR_NAME="genesis-seek-${VER}-linux-x86_64.tar.gz"
-          tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek
+          tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek genesis-seekd
           cp src-tauri/target/release/genesis-seek ./genesis-seek-linux-x86_64
           chmod +x ./genesis-seek-linux-x86_64
           if ls src-tauri/target/release/bundle/appimage/*.AppImage >/dev/null 2>&1; then
@@ -165,6 +165,10 @@ jobs:
             # Remove Tauri's raw default name so it doesn't get uploaded as a duplicate
             rm -f src-tauri/target/release/bundle/appimage/*.AppImage
           fi
+          # Append Linux artifact checksums to SHA256SUMS.txt and sign keyless with Sigstore Cosign
+          gh release download "$VER" -p "SHA256SUMS.txt" -O SHA256SUMS.txt || touch SHA256SUMS.txt
+          sha256sum "$TAR_NAME" "./genesis-seek-linux-x86_64" "./Genesis-Seek-${CLEAN_VER}-x86_64.AppImage" src-tauri/target/release/bundle/deb/*.deb 2>/dev/null | sed 's|src-tauri/target/release/bundle/deb/||g; s|^\([a-f0-9]*\)  \./|\1  |g' >> SHA256SUMS.txt || true
+          cosign sign-blob --yes --output-signature SHA256SUMS.txt.sig --output-certificate SHA256SUMS.txt.pem SHA256SUMS.txt || true
           # Clean up any legacy duplicate file aliases on the release
           gh release delete-asset "$VER" "genesis-seek" --yes || true
           gh release delete-asset "$VER" "Genesis-Seek-x86_64.AppImage" --yes || true
@@ -172,11 +176,11 @@ jobs:
           echo "TAR_NAME=$TAR_NAME" >> $GITHUB_ENV
           echo "APPIMAGE_NAME=Genesis-Seek-${CLEAN_VER}-x86_64.AppImage" >> $GITHUB_ENV
 
-      - name: Upload Linux Assets to GitHub Release
+      - name: Upload Linux Assets & Cosign Signatures to GitHub Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.4' }}
+          tag_name: ${{ github.ref_name || 'v0.4.5' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           files: |
@@ -184,5 +188,8 @@ jobs:
             genesis-seek-linux-x86_64
             ${{ env.APPIMAGE_NAME }}
             src-tauri/target/release/bundle/deb/*.deb
+            SHA256SUMS.txt
+            SHA256SUMS.txt.sig
+            SHA256SUMS.txt.pem
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
