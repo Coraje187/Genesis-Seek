@@ -254,26 +254,38 @@ fn linux_keyring_store(hex_key: &str) -> Option<&'static str> {
             return Some("Linux Secret Service");
         }
     }
-    // 2. Try Linux kernel user keyring (keyctl)
-    if let Ok(mut child) = std::process::Command::new("keyctl")
-        .args(["padd", "user", "genesis-seek-gvault", "@u"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(hex_key.as_bytes());
-        }
-        if child.wait().map(|s| s.success()).unwrap_or(false) {
-            return Some("Linux Kernel Keyring (keyctl)");
-        }
-    }
+    // Do NOT fall back to volatile Linux kernel keyring (`keyctl @u`), which is wiped on reboot
+    // and would permanently orphan encrypted `.gvault` files. Fall back to a persistent 0600 keyfile instead.
     None
 }
 
+/// Write sensitive bytes atomically with owner-only (`0600`) permissions on Unix.
+fn write_private_bytes(path: &Path, data: &[u8]) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("Failed to create private file: {}", e))?;
+        f.write_all(data)
+            .map_err(|e| format!("Failed to write private file: {}", e))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, data).map_err(|e| format!("Failed to write private file: {}", e))?;
+        restrict_vault_permissions(path);
+        Ok(())
+    }
+}
+
 /// Load or generate a persistent 256-bit (32-byte) ChaCha20-Poly1305 vault key,
-/// preferring OS-bound key storage (Windows DPAPI / Linux Secret Service / keyctl)
+/// preferring OS-bound key storage (Windows DPAPI / Linux Secret Service)
 /// and falling back to an owner-only `0600` key file if unavailable.
 fn load_or_create_vault_key() -> Result<[u8; 32], String> {
     let legacy_path = get_vault_key_path();
@@ -355,8 +367,8 @@ fn load_or_create_vault_key() -> Result<[u8; 32], String> {
         return Ok(key_bytes);
     }
 
-    fs::write(&legacy_path, encoded).map_err(|e| format!("Failed to persist vault key: {}", e))?;
-    restrict_vault_permissions(&legacy_path);
+    write_private_bytes(&legacy_path, encoded.as_bytes())
+        .map_err(|e| format!("Failed to persist vault key: {}", e))?;
     set_vault_key_backend("Disk Fallback (0600 — OS Keyring Unavailable)");
     Ok(key_bytes)
 }
@@ -387,6 +399,8 @@ pub fn add_to_allowlist(sha256: &str) {
     }
 }
 
+static MANIFEST_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
 pub fn list_quarantined_items() -> Vec<QuarantinedItem> {
     let manifest = get_manifest_path();
     if !manifest.exists() {
@@ -399,7 +413,12 @@ pub fn list_quarantined_items() -> Vec<QuarantinedItem> {
 fn save_manifest(items: &[QuarantinedItem]) -> Result<(), String> {
     let manifest = get_manifest_path();
     let json = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
-    fs::write(manifest, json).map_err(|e| e.to_string())
+    let tmp = manifest.with_extension("json.tmp");
+    write_private_bytes(&tmp, json.as_bytes())?;
+    fs::rename(&tmp, &manifest).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 fn legacy_xor_transform(data: &mut [u8]) {
@@ -555,6 +574,51 @@ pub fn is_protected_system_path(path: &Path) -> bool {
     false
 }
 
+/// Validate that a vault filename is a plain filename with no path traversal or separators.
+fn is_safe_vault_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.contains('\0')
+}
+
+/// Read a regular file without following symlinks (uses O_NOFOLLOW on Unix).
+fn read_regular_file_nofollow(src: &Path) -> Result<Vec<u8>, String> {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(src)
+            .map_err(|e| format!("Failed to open file safely (O_NOFOLLOW): {}", e))?;
+        let meta = f
+            .metadata()
+            .map_err(|e| format!("Failed to stat opened file: {}", e))?;
+        if !meta.is_file() {
+            return Err("Refusing to quarantine non-regular file".to_string());
+        }
+        let mut buf = Vec::with_capacity(meta.len() as usize);
+        f.read_to_end(&mut buf)
+            .map_err(|e| format!("Failed to read file: {}", e))?;
+        Ok(buf)
+    }
+    #[cfg(not(unix))]
+    {
+        let sym_meta = fs::symlink_metadata(src)
+            .map_err(|_| format!("File no longer exists at {}", src.display()))?;
+        if sym_meta.file_type().is_symlink() || !sym_meta.is_file() {
+            return Err(format!(
+                "Refusing to follow or quarantine symbolic link/non-regular file: {}",
+                src.display()
+            ));
+        }
+        fs::read(src).map_err(|e| format!("Failed to read file: {}", e))
+    }
+}
+
 /// Encrypt and isolate a malicious file into the Genesis Seek ChaCha20-Poly1305 Quarantine Vault (`.gvault`).
 pub fn quarantine_file(
     file_path: &str,
@@ -578,12 +642,17 @@ pub fn quarantine_file(
         ));
     }
 
-    // 1. Immediately strip execute permissions on the target regular file
-    strip_execute_permissions(src);
-
-    // 2. Read raw file stream and encrypt with ChaCha20-Poly1305 AEAD
-    let raw_bytes = fs::read(src).map_err(|e| format!("Failed to read file: {}", e))?;
+    // 1. Read raw file stream without following symlinks and encrypt with ChaCha20-Poly1305 AEAD
+    let raw_bytes = read_regular_file_nofollow(src)?;
     let file_size = raw_bytes.len() as u64;
+
+    // 2. Immediately strip execute permissions on the target regular file (only after confirming non-symlink)
+    if fs::symlink_metadata(src)
+        .map(|m| !m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        strip_execute_permissions(src);
+    }
 
     let key_bytes = load_or_create_vault_key()?;
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&key_bytes));
@@ -599,20 +668,52 @@ pub fn quarantine_file(
     let vault_file_name = format!("{}.gvault", id);
     let dest = get_quarantine_dir().join(&vault_file_name);
 
-    fs::write(&dest, &ciphertext).map_err(|e| format!("Failed to write encrypted vault file: {}", e))?;
-    restrict_vault_permissions(&dest);
+    write_private_bytes(&dest, &ciphertext)
+        .map_err(|e| format!("Failed to write encrypted vault file: {}", e))?;
 
-    // 3. Overwrite original file bytes with zeros and unlink safely
+    // 3. Safely zero-fill (only via O_NOFOLLOW) and unlink original file.
+    // IMPORTANT: Never delete `.gvault` if `src` was already zero-filled!
+    let mut zero_filled = false;
     clear_readonly(src);
     if file_size > 0 && file_size <= 32 * 1024 * 1024 {
-        let zeros = vec![0u8; file_size as usize];
-        let _ = fs::write(src, &zeros);
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            if let Ok(mut f) = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(src)
+            {
+                let zeros = vec![0u8; file_size as usize];
+                if f.write_all(&zeros).is_ok() {
+                    zero_filled = true;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            if fs::symlink_metadata(src)
+                .map(|m| !m.file_type().is_symlink() && m.is_file())
+                .unwrap_or(false)
+            {
+                let zeros = vec![0u8; file_size as usize];
+                if fs::write(src, &zeros).is_ok() {
+                    zero_filled = true;
+                }
+            }
+        }
     }
 
     if let Err(e) = fs::remove_file(src) {
-        clear_readonly(&dest);
-        let _ = fs::remove_file(&dest);
-        return Err(format!("Failed to remove original file: {}", e));
+        if !zero_filled {
+            clear_readonly(&dest);
+            let _ = fs::remove_file(&dest);
+            return Err(format!("Failed to remove original file: {}", e));
+        }
+        // If src was already zero-filled, preserve the encrypted `.gvault` backup and record it in manifest
+        // so user data is never destroyed on a transient unlink failure.
     }
 
     let item = QuarantinedItem {
@@ -628,6 +729,9 @@ pub fn quarantine_file(
         encrypted_quarantine: true,
     };
 
+    let _guard = MANIFEST_LOCK
+        .lock()
+        .map_err(|_| "Quarantine manifest lock poisoned".to_string())?;
     let mut items = list_quarantined_items();
     items.insert(0, item.clone());
     save_manifest(&items)?;
@@ -637,6 +741,9 @@ pub fn quarantine_file(
 
 /// Decrypt and restore a quarantined file back to its original path and allowlist its SHA-256 hash.
 pub fn restore_quarantined_file(id: &str) -> Result<String, String> {
+    let _guard = MANIFEST_LOCK
+        .lock()
+        .map_err(|_| "Quarantine manifest lock poisoned".to_string())?;
     let mut items = list_quarantined_items();
     let idx = items
         .iter()
@@ -644,6 +751,25 @@ pub fn restore_quarantined_file(id: &str) -> Result<String, String> {
         .ok_or_else(|| "Quarantined item not found".to_string())?;
 
     let item = items[idx].clone();
+    if !is_safe_vault_file_name(&item.vault_file_name) {
+        return Err("Invalid vault filename in quarantine manifest".to_string());
+    }
+    let restore_target = Path::new(&item.original_path);
+    if is_protected_system_path(restore_target) {
+        return Err(format!(
+            "Refusing to restore over protected system path: {}",
+            item.original_path
+        ));
+    }
+    if let Ok(meta) = fs::symlink_metadata(restore_target) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "Refusing to restore over symbolic link: {}",
+                item.original_path
+            ));
+        }
+    }
+
     let vault_path = get_quarantine_dir().join(&item.vault_file_name);
     if !vault_path.exists() {
         items.remove(idx);
@@ -674,10 +800,26 @@ pub fn restore_quarantined_file(id: &str) -> Result<String, String> {
     // Allowlist BEFORE writing so the real-time watcher ignores the restored file.
     add_to_allowlist(&item.sha256);
 
-    if let Some(parent) = Path::new(&item.original_path).parent() {
+    if let Some(parent) = restore_target.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    fs::write(&item.original_path, &plaintext).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(restore_target)
+            .map_err(|e| format!("Failed to restore file safely: {}", e))?;
+        f.write_all(&plaintext).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(restore_target, &plaintext).map_err(|e| e.to_string())?;
+    }
     let _ = fs::remove_file(&vault_path);
 
     items.remove(idx);
@@ -688,6 +830,9 @@ pub fn restore_quarantined_file(id: &str) -> Result<String, String> {
 
 /// Zero-fill and permanently shred a quarantined file from the vault.
 pub fn delete_quarantined_file(id: &str) -> Result<(), String> {
+    let _guard = MANIFEST_LOCK
+        .lock()
+        .map_err(|_| "Quarantine manifest lock poisoned".to_string())?;
     let mut items = list_quarantined_items();
     let idx = items
         .iter()
@@ -695,15 +840,17 @@ pub fn delete_quarantined_file(id: &str) -> Result<(), String> {
         .ok_or_else(|| "Quarantined item not found".to_string())?;
 
     let item = items.remove(idx);
-    let vault_path = get_quarantine_dir().join(&item.vault_file_name);
-    if vault_path.exists() {
-        clear_readonly(&vault_path);
-        if let Ok(meta) = fs::metadata(&vault_path) {
-            let len = std::cmp::min(meta.len() as usize, 32 * 1024 * 1024);
-            let zeros = vec![0u8; len];
-            let _ = fs::write(&vault_path, &zeros);
+    if is_safe_vault_file_name(&item.vault_file_name) {
+        let vault_path = get_quarantine_dir().join(&item.vault_file_name);
+        if vault_path.exists() {
+            clear_readonly(&vault_path);
+            if let Ok(meta) = fs::metadata(&vault_path) {
+                let len = std::cmp::min(meta.len() as usize, 32 * 1024 * 1024);
+                let zeros = vec![0u8; len];
+                let _ = fs::write(&vault_path, &zeros);
+            }
+            let _ = fs::remove_file(&vault_path);
         }
-        let _ = fs::remove_file(&vault_path);
     }
     save_manifest(&items)?;
     Ok(())

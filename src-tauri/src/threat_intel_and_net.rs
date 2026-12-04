@@ -1614,20 +1614,88 @@ pub fn check_github_update() -> Result<AppUpdateInfo, String> {
     })
 }
 
+fn is_trusted_github_release_url(url: &str) -> bool {
+    url.starts_with("https://github.com/Coraje187/Genesis-Seek/")
+        && !url.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '"' | '\'' | '`')
+        })
+}
+
+fn verify_github_release_sha256(
+    agent: &ureq::Agent,
+    download_url: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+
+    let (base_dir, asset_name) = download_url
+        .rsplit_once('/')
+        .ok_or_else(|| "Invalid GitHub release download URL".to_string())?;
+    let sums_url = format!("{}/SHA256SUMS.txt", base_dir);
+    if !is_trusted_github_release_url(&sums_url) {
+        return Err("Refusing to fetch SHA256SUMS.txt from untrusted URL".to_string());
+    }
+
+    let sums_text = agent
+        .get(&sums_url)
+        .call()
+        .map_err(|e| format!("Failed to fetch SHA256SUMS.txt for update verification: {}", e))?
+        .into_string()
+        .map_err(|e| format!("Failed to read SHA256SUMS.txt: {}", e))?;
+
+    let expected_hash = sums_text
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let hash = parts.next()?.trim();
+            let name = parts.next()?.trim().trim_start_matches('*');
+            let base = name.rsplit('/').next().unwrap_or(name);
+            if hash.len() == 64
+                && hash.chars().all(|c| c.is_ascii_hexdigit())
+                && base.eq_ignore_ascii_case(asset_name)
+            {
+                Some(hash.to_ascii_lowercase())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| {
+            format!(
+                "SHA256SUMS.txt did not contain a checksum entry for '{}'. Aborting unverified update.",
+                asset_name
+            )
+        })?;
+
+    let actual_hash = hex::encode(Sha256::digest(bytes));
+    if actual_hash != expected_hash {
+        return Err(format!(
+            "SHA-256 checksum mismatch for {} (expected {}, got {}). Update aborted.",
+            asset_name, expected_hash, actual_hash
+        ));
+    }
+    Ok(())
+}
+
 /// Download the latest release binary from GitHub and apply the self-update on Windows or Linux.
 pub fn install_github_update() -> Result<AppUpdateInstallResult, String> {
     let info = check_github_update()?;
 
+    if !is_trusted_github_release_url(&info.release_url)
+        || (!info.download_url.is_empty() && !is_trusted_github_release_url(&info.download_url))
+    {
+        return Err("Refusing update: release or asset URL is outside https://github.com/Coraje187/Genesis-Seek/".to_string());
+    }
+
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(180))
-        .user_agent("GenesisSeek-Updater/0.3 (+https://github.com/Coraje187/Genesis-Seek)")
+        .user_agent("GenesisSeek-Updater/0.4 (+https://github.com/Coraje187/Genesis-Seek)")
         .build();
 
     #[cfg(target_os = "windows")]
     {
         if !info.download_url.ends_with(".exe") {
-            let _ = std::process::Command::new("cmd")
-                .args(["/c", "start", &info.release_url])
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(&info.release_url)
                 .spawn();
             return Ok(AppUpdateInstallResult {
                 success: true,
@@ -1683,6 +1751,8 @@ pub fn install_github_update() -> Result<AppUpdateInstallResult, String> {
         if bytes.len() < 1024 * 100 || !bytes.starts_with(b"MZ") {
             return Err("Downloaded file is not a valid Windows PE executable.".to_string());
         }
+
+        verify_github_release_sha256(&agent, &info.download_url, &bytes)?;
 
         let current_exe = std::env::current_exe()
             .map_err(|e| format!("Cannot resolve current executable path: {}", e))?;
@@ -1807,6 +1877,8 @@ pub fn install_github_update() -> Result<AppUpdateInstallResult, String> {
             if bytes.len() < 1024 * 100 || !bytes.starts_with(b"\x7fELF") {
                 return Err("Downloaded file is not a valid Linux ELF/AppImage binary.".to_string());
             }
+
+            verify_github_release_sha256(&agent, &info.download_url, &bytes)?;
 
             let raw_target = std::env::var_os("APPIMAGE")
                 .map(PathBuf::from)

@@ -76,6 +76,20 @@ pub struct PersistenceEntry {
     pub status: String, // "Verified", "Suspicious"
 }
 
+fn is_current_genesis_seek_exe(path: &Path) -> bool {
+    if let Ok(cur) = std::env::current_exe() {
+        if path == cur {
+            return true;
+        }
+        if let (Ok(p_can), Ok(c_can)) = (path.canonicalize(), cur.canonicalize()) {
+            if p_can == c_can {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Check if an executable path on Windows resides in a high-risk user/temp drop zone
 /// (`Downloads`, `AppData\Local\Temp`, `AppData\Roaming`, `Users\Public`).
 #[cfg(target_os = "windows")]
@@ -83,8 +97,11 @@ pub fn is_high_risk_windows_exec_path(exe_path: &str) -> bool {
     if exe_path.is_empty() {
         return false;
     }
+    if is_current_genesis_seek_exe(Path::new(exe_path)) {
+        return false;
+    }
     let lower = exe_path.to_lowercase();
-    if lower.contains("genesis-seek") || lower.contains("\\windows\\system32\\") {
+    if lower.contains("\\windows\\system32\\") {
         return false;
     }
     lower.contains("\\downloads\\")
@@ -969,7 +986,7 @@ fn is_suspicious_persistence_cmd(line: &str) -> bool {
     .any(|tok| lower.contains(tok))
 }
 
-/// Immediately terminate and quarantine non-system processes running from high-risk temp/download
+/// Terminate and quarantine malicious processes running from high-risk temp/download
 /// directories when the Ransomware Canary decoy is modified.
 pub fn neutralize_suspicious_processes_on_canary_trip() -> Vec<String> {
     let mut actions = Vec::new();
@@ -984,9 +1001,11 @@ pub fn neutralize_suspicious_processes_on_canary_trip() -> Vec<String> {
         let Some(exe) = proc_info.exe() else {
             continue;
         };
+        if is_current_genesis_seek_exe(exe) {
+            continue;
+        }
         let lower = exe.to_string_lossy().to_lowercase();
         if lower.is_empty()
-            || lower.contains("genesis-seek")
             || lower.starts_with("/tmp/.mount_")
             || lower.contains("\\windows\\system32\\")
         {
@@ -1003,13 +1022,24 @@ pub fn neutralize_suspicious_processes_on_canary_trip() -> Vec<String> {
         }
 
         let name = proc_info.name().to_string();
-        let sha256 = scanner::compute_file_sha256(exe).unwrap_or_default();
+        // Only terminate & quarantine if the binary actually matches a threat detection;
+        // otherwise report it for manual review instead of killing innocent apps in Downloads/Temp.
+        let Some(det) = scanner::scan_single_file_fast(exe) else {
+            actions.push(format!(
+                "Flagged volatile-path process {} (PID {}) at {} for review (static scan clean)",
+                name,
+                pid.as_u32(),
+                exe.display()
+            ));
+            continue;
+        };
+
         if proc_info.kill() {
             let _ = quarantine::quarantine_file(
                 &exe.to_string_lossy(),
-                "Ransomware.CanaryTrigger",
+                &format!("Ransomware.CanaryTrigger ({})", det.threat_name),
                 "Critical",
-                &sha256,
+                &det.sha256,
             );
             actions.push(format!(
                 "Terminated & quarantined {} (PID {}) at {}",
@@ -1019,7 +1049,7 @@ pub fn neutralize_suspicious_processes_on_canary_trip() -> Vec<String> {
             ));
         } else {
             actions.push(format!(
-                "Identified suspect process {} (PID {}) at {} (kill denied by OS)",
+                "Identified malicious process {} (PID {}) at {} (kill denied by OS)",
                 name,
                 pid.as_u32(),
                 exe.display()

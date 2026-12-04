@@ -292,12 +292,21 @@ mod linux_daemon {
         })
     }
 
+    use std::sync::atomic::AtomicUsize;
+
+    const MAX_LINE_BYTES: u64 = 4096;
+    const MAX_CONCURRENT_CLIENTS: usize = 32;
+    static ACTIVE_CLIENTS: AtomicUsize = AtomicUsize::new(0);
+
     fn handle_client(
         mut stream: UnixStream,
-        allowed_uid: Option<u32>,
+        allowed_uid: u32,
         is_root: bool,
         state: Arc<DaemonState>,
     ) {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+
         let cred = match get_peer_cred(&stream) {
             Ok(c) => c,
             Err(e) => {
@@ -307,21 +316,19 @@ mod linux_daemon {
         };
 
         // Enforce SO_PEERCRED authorization: root or configured desktop UID only
-        if let Some(target_uid) = allowed_uid {
-            if cred.uid != 0 && cred.uid != target_uid {
-                let _ = writeln!(
-                    stream,
-                    r#"{{"ok":false,"error":"SO_PEERCRED rejected unauthorized uid {}"}}"#,
-                    cred.uid
-                );
-                return;
-            }
+        if cred.uid != 0 && cred.uid != allowed_uid {
+            let _ = writeln!(
+                stream,
+                r#"{{"ok":false,"error":"SO_PEERCRED rejected unauthorized uid {}"}}"#,
+                cred.uid
+            );
+            return;
         }
 
         let Ok(cloned) = stream.try_clone() else {
             return;
         };
-        let mut reader = BufReader::new(cloned);
+        let mut reader = BufReader::new(cloned).take(MAX_LINE_BYTES);
         let mut line = String::new();
         if reader.read_line(&mut line).is_ok() {
             let cmd = line.trim().to_ascii_uppercase();
@@ -369,10 +376,12 @@ mod linux_daemon {
         let sock_path = std::env::var("GENESIS_SEEKD_SOCKET")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(DEFAULT_SOCKET_PATH));
+        let euid = unsafe { libc::geteuid() };
         let allowed_uid = std::env::var("GENESIS_SEEKD_ALLOWED_UID")
             .ok()
-            .and_then(|s| s.parse::<u32>().ok());
-        let is_root = unsafe { libc::geteuid() } == 0;
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(euid);
+        let is_root = euid == 0;
 
         let state = Arc::new(DaemonState::new());
         spawn_fanotify_loop(Arc::clone(&state));
@@ -398,16 +407,25 @@ mod linux_daemon {
 
         let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o660));
         eprintln!(
-            "[genesis-seekd] v0.4.5 listening on {} (privileged={}, fanotify={}, so_peercred=enforced)",
+            "[genesis-seekd] v0.4.5 listening on {} (privileged={}, allowed_uid={}, fanotify={}, so_peercred=enforced)",
             sock_path.display(),
             is_root,
+            allowed_uid,
             state.fanotify_active.load(Ordering::Acquire)
         );
 
         for conn in listener.incoming() {
             if let Ok(stream) = conn {
+                if ACTIVE_CLIENTS.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_CLIENTS {
+                    ACTIVE_CLIENTS.fetch_sub(1, Ordering::AcqRel);
+                    drop(stream);
+                    continue;
+                }
                 let st = Arc::clone(&state);
-                std::thread::spawn(move || handle_client(stream, allowed_uid, is_root, st));
+                std::thread::spawn(move || {
+                    handle_client(stream, allowed_uid, is_root, st);
+                    ACTIVE_CLIENTS.fetch_sub(1, Ordering::AcqRel);
+                });
             }
         }
     }

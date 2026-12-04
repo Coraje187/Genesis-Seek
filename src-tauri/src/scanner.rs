@@ -622,7 +622,7 @@ pub(crate) fn parse_yara_rules_from_source(src: &str, out: &mut Vec<CompiledYara
             let pat = &rcap[1];
             let flags = &rcap[2];
             let has_s = flags.contains('s');
-            let has_i = flags.contains('i') || !has_s;
+            let has_i = flags.contains('i');
             if HIGH_HEX_ESC_RE.is_match(pat) {
                 if let Ok(re) = regex::bytes::RegexBuilder::new(pat)
                     .unicode(false)
@@ -637,8 +637,10 @@ pub(crate) fn parse_yara_rules_from_source(src: &str, out: &mut Vec<CompiledYara
                     "(?is)"
                 } else if has_s {
                     "(?s)"
-                } else {
+                } else if has_i {
                     "(?i)"
+                } else {
+                    ""
                 };
                 if let Ok(re) = Regex::new(&format!("{}(?:{})", prefix, pat)) {
                     patterns.push(YaraSubPattern::Text(re));
@@ -661,6 +663,7 @@ pub(crate) fn parse_yara_rules_from_source(src: &str, out: &mut Vec<CompiledYara
         if patterns.is_empty() {
             continue;
         }
+        let cond_low = cond_section.to_ascii_lowercase();
         let min_matches = if COND_ALL_RE.is_match(cond_section) {
             patterns.len()
         } else if let Some(ncap) = COND_NUM_RE.captures(cond_section) {
@@ -668,6 +671,13 @@ pub(crate) fn parse_yara_rules_from_source(src: &str, out: &mut Vec<CompiledYara
                 .parse::<usize>()
                 .unwrap_or(1)
                 .clamp(1, patterns.len())
+        } else if cond_low.contains(" not ") {
+            // Skip rules with negative boolean predicates we cannot evaluate accurately
+            // rather than downgrading them to `any of them` and causing false positives.
+            continue;
+        } else if cond_low.contains(" and ") {
+            let and_terms = cond_low.matches(" and ").count() + 1;
+            and_terms.clamp(2, patterns.len())
         } else {
             1
         };
@@ -1731,10 +1741,9 @@ fn inspect_zip_buffer(
         }
 
         let comp_len = member.comp_data.len();
-        if member.uncomp_size as usize > MAX_MEMBER_UNPACK_BYTES
-            || (comp_len > 0
-                && member.uncomp_size as usize > 512 * 1024
-                && (member.uncomp_size as usize) / comp_len > MAX_COMPRESSION_RATIO)
+        if comp_len > 0
+            && member.uncomp_size as usize > 512 * 1024
+            && (member.uncomp_size as usize) / comp_len > MAX_COMPRESSION_RATIO
         {
             return Some(detection(
                 &member_vpath,
@@ -1745,10 +1754,17 @@ fn inspect_zip_buffer(
                 "High",
                 "Deep Archive Unpacker (ZIP)",
                 format!(
-                    "Archive member '{}' declares excessive uncompressed ratio/size ({} bytes).",
-                    member.name, member.uncomp_size
+                    "Archive member '{}' declares excessive uncompressed ratio ({}:1, {} bytes).",
+                    member.name,
+                    (member.uncomp_size as usize) / comp_len,
+                    member.uncomp_size
                 ),
             ));
+        }
+
+        if member.uncomp_size as usize > MAX_MEMBER_UNPACK_BYTES {
+            // Legitimate large member exceeding our 8 MB static inspection cap (ratio is normal); skip rather than false-positive.
+            continue;
         }
 
         if is_encrypted || member.comp_data.is_empty() || member.name.ends_with('/') {
@@ -1758,34 +1774,30 @@ fn inspect_zip_buffer(
         let decompressed = match member.method {
             0 => {
                 if member.comp_data.len() > MAX_MEMBER_UNPACK_BYTES {
-                    return Some(detection(
-                        &member_vpath,
-                        outer_sha,
-                        outer_entropy,
-                        "Heur.Archive.ZipBomb",
-                        "Exploit.DoS",
-                        "High",
-                        "Deep Archive Unpacker (ZIP)",
-                        "Stored archive member exceeds 8 MB safety ceiling.".to_string(),
-                    ));
+                    // Stored (uncompressed 1:1) member larger than inspection cap is not a ZipBomb.
+                    continue;
                 }
                 member.comp_data.to_vec()
             }
             8 => match read_bounded(DeflateDecoder::new(member.comp_data), MAX_MEMBER_UNPACK_BYTES) {
                 Some((_, true)) => {
-                    return Some(detection(
-                        &member_vpath,
-                        outer_sha,
-                        outer_entropy,
-                        "Heur.Archive.ZipBomb",
-                        "Exploit.DoS",
-                        "High",
-                        "Deep Archive Unpacker (ZIP)",
-                        format!(
-                            "Deflate stream for '{}' expanded beyond {} byte safety ceiling.",
-                            member.name, MAX_MEMBER_UNPACK_BYTES
-                        ),
-                    ));
+                    if comp_len == 0 || MAX_MEMBER_UNPACK_BYTES / comp_len > MAX_COMPRESSION_RATIO {
+                        return Some(detection(
+                            &member_vpath,
+                            outer_sha,
+                            outer_entropy,
+                            "Heur.Archive.ZipBomb",
+                            "Exploit.DoS",
+                            "High",
+                            "Deep Archive Unpacker (ZIP)",
+                            format!(
+                                "High-ratio deflate stream for '{}' expanded beyond {} byte safety ceiling.",
+                                member.name, MAX_MEMBER_UNPACK_BYTES
+                            ),
+                        ));
+                    }
+                    // Normal-ratio member larger than 8 MB cap; skip unpacking instead of flagging.
+                    continue;
                 }
                 Some((bytes, false)) => {
                     if bytes.len() > 512 * 1024 && comp_len > 0 && bytes.len() / comp_len > MAX_COMPRESSION_RATIO
@@ -1859,16 +1871,23 @@ fn inspect_gzip_buffer(
 ) -> Option<ThreatDetection> {
     let gz_vpath = format!("{}::gunzip", virtual_path);
     match read_bounded(GzDecoder::new(buffer), MAX_MEMBER_UNPACK_BYTES) {
-        Some((_, true)) => Some(detection(
-            &gz_vpath,
-            outer_sha,
-            outer_entropy,
-            "Heur.Archive.ZipBomb",
-            "Exploit.DoS",
-            "High",
-            "Deep Archive Unpacker (GZIP)",
-            "GZIP stream exceeds 8 MB safety unpacking ceiling (potential decompression bomb).".to_string(),
-        )),
+        Some((_, true)) => {
+            if buffer.is_empty() || MAX_MEMBER_UNPACK_BYTES / buffer.len() > MAX_COMPRESSION_RATIO {
+                Some(detection(
+                    &gz_vpath,
+                    outer_sha,
+                    outer_entropy,
+                    "Heur.Archive.ZipBomb",
+                    "Exploit.DoS",
+                    "High",
+                    "Deep Archive Unpacker (GZIP)",
+                    "High-ratio GZIP stream exceeds 8 MB safety unpacking ceiling (decompression bomb).".to_string(),
+                ))
+            } else {
+                // Normal-ratio .gz/.tar.gz archive larger than 8 MB inspection cap; do not false-positive.
+                None
+            }
+        }
         Some((decompressed, false)) => {
             if decompressed.len() > 512 * 1024
                 && !buffer.is_empty()
@@ -3350,50 +3369,63 @@ pub fn scan_single_file_fast(path: &Path) -> Option<ThreatDetection> {
     scan_single_file_internal(path, false)
 }
 
-/// Paths the scanner must never inspect (our own vault, canary decoys, SQLite DB, and Genesis-Seek binaries).
+/// Paths the scanner must never inspect (our own vault, canary decoys, SQLite DB, and Genesis-Seek executable).
 pub fn is_excluded_path(path: &Path) -> bool {
-    let s = path.to_string_lossy();
     let lower_fname = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_lowercase();
-    if lower_fname.starts_with("genesis-seek")
-        || lower_fname.starts_with("genesis.seek")
-        || lower_fname.ends_with(".crdownload")
+
+    // Skip in-progress browser temp download stubs, YARA rule text files, and our hidden ransomware canary decoys
+    if lower_fname.ends_with(".crdownload")
         || lower_fname.ends_with(".part")
         || lower_fname.ends_with(".opdownload")
         || lower_fname.ends_with(".partial")
         || lower_fname.ends_with(".yar")
         || lower_fname.ends_with(".yara")
-    {
-        return true;
-    }
-    if s.contains(".genesis_seek_quarantine")
-        || s.contains(".genesis-seek-canary")
-        || s.ends_with("threat_hashes.db")
-        || s.ends_with("threat_hashes.db-wal")
-        || s.ends_with("threat_hashes.db-shm")
-        || s.contains(".mount_Genes")
-        || s.contains(".mount_genesis")
-        || s.contains("/.mount_")
-        || s.contains("/.gemini/")
-        || s.contains("/.cache/")
-        || s.contains("/.mozilla/")
-        || s.contains("/Antigravity/")
-        || s.contains("/node_modules/")
-        || s.contains("/.config/genesis-seek/")
-        || ((s.contains("genesis-seek") || s.contains("Genesis-Seek"))
-            && (s.contains("/rules/") || s.contains("\\rules\\") || s.contains("/target/")))
+        || lower_fname.starts_with(".genesis-seek-canary")
     {
         return true;
     }
 
+    // Anchored check against our own executable (prevents scanning self without allowing arbitrary `genesis-seek*` filenames)
     if let Ok(cur) = std::env::current_exe() {
-        if path == cur || path.canonicalize().ok() == cur.canonicalize().ok() {
+        if path == cur {
             return true;
         }
+        if let (Ok(p_can), Ok(c_can)) = (path.canonicalize(), cur.canonicalize()) {
+            if p_can == c_can {
+                return true;
+            }
+        }
     }
+
+    // Anchored checks against our actual quarantine vault & config/data directories
+    let canon_or_orig = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut anchored_roots: Vec<PathBuf> = Vec::new();
+    if let Some(data_dir) = dirs::data_local_dir() {
+        anchored_roots.push(data_dir.join("GenesisSeek"));
+        anchored_roots.push(data_dir.join("genesis-seek"));
+    }
+    if let Some(cfg_dir) = dirs::config_dir() {
+        anchored_roots.push(cfg_dir.join("genesis-seek"));
+        anchored_roots.push(cfg_dir.join("GenesisSeek"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        anchored_roots.push(home.join(".genesis_seek_quarantine"));
+    }
+    for root in anchored_roots {
+        if path.starts_with(&root) || canon_or_orig.starts_with(&root) {
+            return true;
+        }
+        if let Ok(root_can) = root.canonicalize() {
+            if canon_or_orig.starts_with(&root_can) {
+                return true;
+            }
+        }
+    }
+
     false
 }
 

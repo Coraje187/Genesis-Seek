@@ -90,25 +90,22 @@ const fallbackState = {
   },
 };
 
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 async function invokeBackend(cmd, args = {}) {
   if (
     window.__TAURI__ &&
     window.__TAURI__.core &&
     typeof window.__TAURI__.core.invoke === "function"
   ) {
-    try {
-      return await window.__TAURI__.core.invoke(cmd, args);
-    } catch (err) {
-      if (
-        cmd === "virustotal_lookup" ||
-        cmd === "save_virustotal_config" ||
-        cmd === "check_app_update" ||
-        cmd === "install_app_update"
-      ) {
-        throw err;
-      }
-      console.warn(`Tauri IPC error on ${cmd}, using fallback:`, err);
-    }
+    return await window.__TAURI__.core.invoke(cmd, args);
   }
   return simulateBackend(cmd, args);
 }
@@ -697,18 +694,18 @@ function renderDetections(detections) {
 
   tbody.innerHTML = detections
     .map(
-      (d) => `
+      (d, idx) => `
     <tr>
-      <td><strong>${d.threat_name}</strong><div class="muted small">${d.description}</div></td>
-      <td>${d.category}</td>
-      <td><span class="sev-badge sev-${d.severity}">${d.severity}</span></td>
-      <td>${d.detection_engine}<div class="muted small">Entropy: ${d.entropy} bits/B</div></td>
-      <td><code>${d.file_path}</code></td>
+      <td><strong>${escapeHtml(d.threat_name)}</strong><div class="muted small">${escapeHtml(d.description)}</div></td>
+      <td>${escapeHtml(d.category)}</td>
+      <td><span class="sev-badge sev-${escapeHtml(d.severity)}">${escapeHtml(d.severity)}</span></td>
+      <td>${escapeHtml(d.detection_engine)}<div class="muted small">Entropy: ${escapeHtml(d.entropy)} bits/B</div></td>
+      <td><code>${escapeHtml(d.file_path)}</code></td>
       <td style="display:flex;gap:6px;">
-        <button class="btn btn-outline" style="padding:5px 9px;font-size:0.75rem;" onclick="checkHashOnVt('${d.sha256}')" title="Check SHA-256 across 70+ engines on VirusTotal">
+        <button class="btn btn-outline js-vt-check-btn" data-idx="${idx}" style="padding:5px 9px;font-size:0.75rem;" title="Check SHA-256 across 70+ engines on VirusTotal">
           VT Check
         </button>
-        <button class="btn btn-danger" onclick="quarantineFile('${d.file_path.replace(/\\/g, "\\\\")}', '${d.threat_name}', '${d.severity}', '${d.sha256}')">
+        <button class="btn btn-danger js-quarantine-btn" data-idx="${idx}">
           Quarantine
         </button>
       </td>
@@ -716,6 +713,19 @@ function renderDetections(detections) {
   `
     )
     .join("");
+
+  tbody.querySelectorAll(".js-vt-check-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = detections[Number(btn.dataset.idx)];
+      if (d) window.checkHashOnVt(d.sha256);
+    });
+  });
+  tbody.querySelectorAll(".js-quarantine-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = detections[Number(btn.dataset.idx)];
+      if (d) window.quarantineFile(d.file_path, d.threat_name, d.severity, d.sha256);
+    });
+  });
 }
 
 window.quarantineFile = async function (filePath, threatName, severity, sha256) {
@@ -768,12 +778,12 @@ async function inspectUrl(url) {
         <span class="sev-badge ${res.safe ? "sev-Safe" : "sev-Critical"}">
           ${res.safe ? "SAFE DOMAIN" : "BLOCKED BY BROWSER GUARD"}
         </span>
-        <strong style="margin-left:10px;font-size:1rem;">${res.domain}</strong>
+        <strong style="margin-left:10px;font-size:1rem;">${escapeHtml(res.domain)}</strong>
       </div>
-      <div class="pill-tag">Risk Score: ${res.risk_score}/100</div>
+      <div class="pill-tag">Risk Score: ${escapeHtml(res.risk_score)}/100</div>
     </div>
-    <p style="margin-top:10px;font-size:0.88rem;"><strong>Classification:</strong> ${res.category}</p>
-    <p class="muted small" style="margin-top:4px;">${res.reason}</p>
+    <p style="margin-top:10px;font-size:0.88rem;"><strong>Classification:</strong> ${escapeHtml(res.category)}</p>
+    <p class="muted small" style="margin-top:4px;">${escapeHtml(res.reason)}</p>
   `;
   refreshEvents();
 }
@@ -1036,7 +1046,7 @@ async function runVtLookup(targetStr) {
   const card = document.getElementById("vt-result-card");
   if (!card) return;
   card.classList.remove("hidden");
-  card.innerHTML = `<span class="muted">Querying VirusTotal v3 (70+ engines) for <code>${target}</code>...</span>`;
+  card.innerHTML = `<span class="muted">Querying VirusTotal v3 (70+ engines) for <code>${escapeHtml(target)}</code>...</span>`;
 
   try {
     const res = await invokeBackend("virustotal_lookup", { target });
@@ -1051,30 +1061,30 @@ async function runVtLookup(targetStr) {
 
     const enginesHtml =
       res.flagged_engines && res.flagged_engines.length
-        ? `<div style="margin-top:8px;font-size:0.8rem;"><strong>Flagging Engines:</strong> <code>${res.flagged_engines.join(" • ")}</code></div>`
+        ? `<div style="margin-top:8px;font-size:0.8rem;"><strong>Flagging Engines:</strong> <code>${escapeHtml(res.flagged_engines.join(" • "))}</code></div>`
         : "";
 
     card.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div>
-          <span class="sev-badge ${sevClass}">${res.verdict.toUpperCase()}</span>
-          <strong style="margin-left:8px;font-size:0.95rem;">${res.threat_label}</strong>
+          <span class="sev-badge ${sevClass}">${escapeHtml(String(res.verdict || "").toUpperCase())}</span>
+          <strong style="margin-left:8px;font-size:0.95rem;">${escapeHtml(res.threat_label)}</strong>
         </div>
         <div class="pill-tag">
           ${
             res.found_in_vt
-              ? `${res.malicious + res.suspicious} / ${res.total_engines} Engines Flagged`
+              ? `${escapeHtml(res.malicious + res.suspicious)} / ${escapeHtml(res.total_engines)} Engines Flagged`
               : "Unseen Hash (0 Detections)"
           }
         </div>
       </div>
       <div class="muted small" style="margin-top:8px;word-break:break-all;">
-        <strong>Indicator (${res.query_type === "file_hash" ? "SHA-256" : "Domain"}):</strong> <code>${res.indicator}</code>
+        <strong>Indicator (${res.query_type === "file_hash" ? "SHA-256" : "Domain"}):</strong> <code>${escapeHtml(res.indicator)}</code>
       </div>
       ${
         res.found_in_vt
           ? `<div class="muted small" style="margin-top:4px;">
-              Malicious: <strong>${res.malicious}</strong> • Suspicious: <strong>${res.suspicious}</strong> • Harmless: <strong>${res.harmless}</strong> • Undetected: <strong>${res.undetected}</strong>
+              Malicious: <strong>${escapeHtml(res.malicious)}</strong> • Suspicious: <strong>${escapeHtml(res.suspicious)}</strong> • Harmless: <strong>${escapeHtml(res.harmless)}</strong> • Undetected: <strong>${escapeHtml(res.undetected)}</strong>
             </div>`
           : ""
       }
@@ -1084,7 +1094,7 @@ async function runVtLookup(targetStr) {
   } catch (err) {
     card.innerHTML = `
       <span class="sev-badge sev-Critical">VIRUSTOTAL LOOKUP INFO</span>
-      <span class="small" style="margin-left:8px;">${err}</span>
+      <span class="small" style="margin-left:8px;">${escapeHtml(err)}</span>
     `;
   }
 }
@@ -1228,18 +1238,18 @@ async function runMailGatewayInspection(rawEmail) {
   const sevClass = res.safe ? "sev-Safe" : res.severity === "Critical" ? "sev-Critical" : "sev-High";
   const findingsHtml =
     res.findings && res.findings.length
-      ? `<div class="small" style="margin-top:6px;"><strong>Gateway Findings:</strong> <code>${res.findings.join(" • ")}</code></div>`
+      ? `<div class="small" style="margin-top:6px;"><strong>Gateway Findings:</strong> <code>${escapeHtml(res.findings.join(" • "))}</code></div>`
       : "";
   card.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
       <div>
-        <span class="sev-badge ${sevClass}">${res.verdict}</span>
-        <strong style="margin-left:8px;font-size:0.95rem;">${res.threat_name || "Clean / Verified RFC 5322 Message"}</strong>
+        <span class="sev-badge ${sevClass}">${escapeHtml(res.verdict)}</span>
+        <strong style="margin-left:8px;font-size:0.95rem;">${escapeHtml(res.threat_name || "Clean / Verified RFC 5322 Message")}</strong>
       </div>
-      <div class="pill-tag">Risk Score: ${res.risk_score}/100</div>
+      <div class="pill-tag">Risk Score: ${escapeHtml(res.risk_score)}/100</div>
     </div>
     <div class="muted small" style="margin-top:8px;">
-      <strong>From:</strong> <code>${res.sender_from || "N/A"}</code> • <strong>SPF:</strong> <code>${res.spf_status}</code> • <strong>DKIM:</strong> <code>${res.dkim_status}</code> • <strong>DMARC:</strong> <code>${res.dmarc_status}</code> • <strong>Attachments:</strong> ${res.attachments_inspected}
+      <strong>From:</strong> <code>${escapeHtml(res.sender_from || "N/A")}</code> • <strong>SPF:</strong> <code>${escapeHtml(res.spf_status)}</code> • <strong>DKIM:</strong> <code>${escapeHtml(res.dkim_status)}</code> • <strong>DMARC:</strong> <code>${escapeHtml(res.dmarc_status)}</code> • <strong>Attachments:</strong> ${escapeHtml(res.attachments_inspected)}
     </div>
     ${findingsHtml}
   `;
@@ -1272,18 +1282,18 @@ async function refreshProcessesAndPersistence() {
     .map(
       (p) => `
     <tr>
-      <td><code>${p.pid}</code></td>
-      <td><strong>${p.name}</strong></td>
-      <td>${p.cpu_usage}% CPU • ${p.memory_mb} MB</td>
-      <td><span class="sev-badge sev-${p.risk_level}">${p.risk_level}</span></td>
+      <td><code>${escapeHtml(p.pid)}</code></td>
+      <td><strong>${escapeHtml(p.name)}</strong></td>
+      <td>${escapeHtml(p.cpu_usage)}% CPU • ${escapeHtml(p.memory_mb)} MB</td>
+      <td><span class="sev-badge sev-${escapeHtml(p.risk_level)}">${escapeHtml(p.risk_level)}</span></td>
       <td>
-        <div class="small"><code>${p.exe_path || p.cmd_line || "System Process"}</code></div>
-        <div class="muted small">${p.risk_reason}</div>
+        <div class="small"><code>${escapeHtml(p.exe_path || p.cmd_line || "System Process")}</code></div>
+        <div class="muted small">${escapeHtml(p.risk_reason)}</div>
       </td>
       <td>
         ${
           p.risk_level !== "Safe"
-            ? `<button class="btn btn-danger" onclick="terminatePid(${p.pid})">Kill Process</button>`
+            ? `<button class="btn btn-danger js-kill-pid-btn" data-pid="${escapeHtml(p.pid)}">Kill Process</button>`
             : `<span class="muted small">Verified</span>`
         }
       </td>
@@ -1291,6 +1301,9 @@ async function refreshProcessesAndPersistence() {
   `
     )
     .join("");
+  pTbody.querySelectorAll(".js-kill-pid-btn").forEach((btn) => {
+    btn.addEventListener("click", () => window.terminatePid(Number(btn.dataset.pid)));
+  });
 
   const hooks = await invokeBackend("get_persistence_items");
   const hTbody = document.getElementById("persistence-tbody");
@@ -1298,11 +1311,11 @@ async function refreshProcessesAndPersistence() {
     .map(
       (h) => `
     <tr>
-      <td>${h.location_type}</td>
-      <td><strong>${h.name}</strong></td>
-      <td><code>${h.command_or_detail}</code></td>
-      <td class="muted small">${h.path}</td>
-      <td><span class="sev-badge sev-${h.status}">${h.status}</span></td>
+      <td>${escapeHtml(h.location_type)}</td>
+      <td><strong>${escapeHtml(h.name)}</strong></td>
+      <td><code>${escapeHtml(h.command_or_detail)}</code></td>
+      <td class="muted small">${escapeHtml(h.path)}</td>
+      <td><span class="sev-badge sev-${escapeHtml(h.status)}">${escapeHtml(h.status)}</span></td>
     </tr>
   `
     )
@@ -1334,23 +1347,36 @@ async function refreshQuarantine() {
   }
   tbody.innerHTML = list
     .map(
-      (item) => `
+      (item, idx) => `
     <tr>
-      <td style="white-space:nowrap;">${formatTime(item.quarantined_at)}</td>
-      <td><strong>${item.threat_name}</strong></td>
-      <td><span class="sev-badge sev-${item.severity}">${item.severity}</span></td>
-      <td style="max-width:300px;word-break:break-all;"><code style="white-space:normal;word-break:break-all;">${item.original_path}</code></td>
-      <td class="muted small" style="white-space:nowrap;"><code>${item.sha256.slice(0, 12)}...</code></td>
+      <td style="white-space:nowrap;">${escapeHtml(formatTime(item.quarantined_at))}</td>
+      <td><strong>${escapeHtml(item.threat_name)}</strong></td>
+      <td><span class="sev-badge sev-${escapeHtml(item.severity)}">${escapeHtml(item.severity)}</span></td>
+      <td style="max-width:300px;word-break:break-all;"><code style="white-space:normal;word-break:break-all;">${escapeHtml(item.original_path)}</code></td>
+      <td class="muted small" style="white-space:nowrap;"><code>${escapeHtml(String(item.sha256 || "").slice(0, 12))}...</code></td>
       <td style="white-space:nowrap;">
         <div style="display:flex;gap:6px;">
-          <button class="btn btn-outline" style="padding:4px 8px;font-size:0.75rem;" onclick="restoreQuarantine('${item.id}')">Restore</button>
-          <button class="btn btn-danger" style="padding:4px 8px;font-size:0.75rem;" onclick="deleteQuarantine('${item.id}')">Shred Forever</button>
+          <button class="btn btn-outline js-restore-q-btn" data-idx="${idx}" style="padding:4px 8px;font-size:0.75rem;">Restore</button>
+          <button class="btn btn-danger js-delete-q-btn" data-idx="${idx}" style="padding:4px 8px;font-size:0.75rem;">Shred Forever</button>
         </div>
       </td>
     </tr>
   `
     )
     .join("");
+
+  tbody.querySelectorAll(".js-restore-q-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = list[Number(btn.dataset.idx)];
+      if (item) window.restoreQuarantine(item.id);
+    });
+  });
+  tbody.querySelectorAll(".js-delete-q-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = list[Number(btn.dataset.idx)];
+      if (item) window.deleteQuarantine(item.id);
+    });
+  });
 }
 
 window.restoreQuarantine = async function (id) {
@@ -1377,12 +1403,12 @@ async function refreshEvents() {
       .map(
         (ev) => `
       <tr>
-        <td class="muted small">${formatTime(ev.timestamp)}</td>
-        <td><strong>${ev.module}</strong></td>
-        <td><span class="sev-badge sev-${ev.severity}">${ev.severity}</span></td>
-        <td>${ev.title}</td>
-        <td><code>${ev.target}</code></td>
-        <td>${ev.action_taken}</td>
+        <td class="muted small">${escapeHtml(formatTime(ev.timestamp))}</td>
+        <td><strong>${escapeHtml(ev.module)}</strong></td>
+        <td><span class="sev-badge sev-${escapeHtml(ev.severity)}">${escapeHtml(ev.severity)}</span></td>
+        <td>${escapeHtml(ev.title)}</td>
+        <td><code>${escapeHtml(ev.target)}</code></td>
+        <td>${escapeHtml(ev.action_taken)}</td>
       </tr>
     `
       )

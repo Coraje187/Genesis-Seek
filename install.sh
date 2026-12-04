@@ -50,12 +50,14 @@ if [[ -z "${SOURCE_BIN}" || ! -f "${SOURCE_BIN}" ]]; then
         "https://github.com/${REPO}/releases/download/${VERSION}/Genesis-Seek-${VERSION#v}-x86_64.AppImage"
     )
 
+    DOWNLOADED_ASSET=""
     for url in "${DOWNLOAD_CANDIDATES[@]}"; do
         echo "    Trying: $url"
         if command -v curl >/dev/null 2>&1; then
             if curl -fsSL "$url" -o "$TEMP_DIR/$BIN_NAME" 2>/dev/null; then
                 if [[ -s "$TEMP_DIR/$BIN_NAME" ]]; then
                     SOURCE_BIN="$TEMP_DIR/$BIN_NAME"
+                    DOWNLOADED_ASSET="$(basename "$url")"
                     break
                 fi
             fi
@@ -63,11 +65,36 @@ if [[ -z "${SOURCE_BIN}" || ! -f "${SOURCE_BIN}" ]]; then
             if wget -q "$url" -O "$TEMP_DIR/$BIN_NAME" 2>/dev/null; then
                 if [[ -s "$TEMP_DIR/$BIN_NAME" ]]; then
                     SOURCE_BIN="$TEMP_DIR/$BIN_NAME"
+                    DOWNLOADED_ASSET="$(basename "$url")"
                     break
                 fi
             fi
         fi
     done
+
+    # Verify downloaded binary against SHA256SUMS.txt before installing
+    if [[ -n "${SOURCE_BIN}" && -n "${DOWNLOADED_ASSET}" ]]; then
+        SUMS_URL="https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS.txt"
+        if command -v sha256sum >/dev/null 2>&1 && curl -fsSL "$SUMS_URL" -o "$TEMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
+            EXPECTED_SHA="$(awk -v asset="${DOWNLOADED_ASSET}" '$2 == asset || $2 == "*"asset { print $1; exit }' "$TEMP_DIR/SHA256SUMS.txt")"
+            if [[ -n "${EXPECTED_SHA}" ]]; then
+                ACTUAL_SHA="$(sha256sum "${SOURCE_BIN}" | awk '{ print $1 }')"
+                if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]]; then
+                    echo "❌ SHA-256 verification FAILED for ${DOWNLOADED_ASSET}!"
+                    echo "   Expected: ${EXPECTED_SHA}"
+                    echo "   Actual:   ${ACTUAL_SHA}"
+                    exit 1
+                fi
+                echo "✅ SHA-256 verified for ${DOWNLOADED_ASSET}"
+            else
+                echo "❌ SHA256SUMS.txt does not contain an entry for ${DOWNLOADED_ASSET}; refusing unverified install."
+                exit 1
+            fi
+        else
+            echo "⚠️  Could not fetch SHA256SUMS.txt for ${VERSION}; refusing unverified remote binary."
+            SOURCE_BIN=""
+        fi
+    fi
 
     # Fallback: check tarball
     if [[ -z "${SOURCE_BIN}" || ! -s "${SOURCE_BIN}" ]]; then
@@ -99,17 +126,13 @@ fi
 chmod +x "${SOURCE_BIN}"
 
 # 1. Install to /usr/local/bin if sudo available, otherwise $HOME/.local/bin
+# NOTE: Do NOT grant CAP_SYS_ADMIN / CAP_DAC_READ_SEARCH to the WebKitGTK GUI binary.
+# Privileged fanotify belongs exclusively in the headless privilege-separated `genesis-seekd` daemon.
 TARGET_EXEC="${INSTALL_BIN}"
 if command -v sudo >/dev/null 2>&1 && sudo -v 2>/dev/null; then
-    echo "🔐 Installing to ${INSTALL_BIN} with root/capabilities..."
+    echo "🔐 Installing unprivileged GUI binary to ${INSTALL_BIN}..."
     sudo install -m 0755 "${SOURCE_BIN}" "${INSTALL_BIN}"
     TARGET_EXEC="${INSTALL_BIN}"
-
-    # Grant Linux capabilities for fanotify Pre-Exec blocking without needing full root GUI launch
-    if command -v setcap >/dev/null 2>&1; then
-        sudo setcap 'cap_sys_admin,cap_dac_read_search,cap_sys_ptrace,cap_kill+ep' "${INSTALL_BIN}" 2>/dev/null || true
-        echo "✅ Granted capabilities: cap_sys_admin,cap_dac_read_search,cap_sys_ptrace,cap_kill+ep"
-    fi
 
     # Install Polkit policy
     if [[ -d "/usr/share/polkit-1/actions" ]]; then

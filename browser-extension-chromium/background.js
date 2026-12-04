@@ -2,7 +2,7 @@
 const DESKTOP_BRIDGE_URL = "http://127.0.0.1:49152/check?url=";
 const DESKTOP_BRIDGE_STATUS = "http://127.0.0.1:49152/status";
 const GITHUB_RELEASE_API = "https://api.github.com/repos/Coraje187/Genesis-Seek/releases/latest";
-const CURRENT_EXTENSION_VERSION = "0.4.4";
+const CURRENT_EXTENSION_VERSION = "0.4.5";
 const ADBLOCK_RULESET_ID = "genesis_seek_adblock";
 const ADBLOCK_ALLOW_RULE_BASE = 20001;
 
@@ -28,7 +28,7 @@ async function applyAdblockState(enabled, pausedSites) {
     } catch {}
   }
 
-  // 2. Sync per-site allowlist dynamic rules (allowAllRequests on paused sites)
+  // 2. Sync per-site allowlist dynamic rules (priority 5 so malware blocklist at priority 10+ still wins)
   if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateDynamicRules) {
     try {
       const existing = await chrome.declarativeNetRequest.getDynamicRules();
@@ -39,7 +39,7 @@ async function applyAdblockState(enabled, pausedSites) {
       const addRules = enabled
         ? pausedSites.slice(0, 200).map((host, idx) => ({
             id: ADBLOCK_ALLOW_RULE_BASE + idx,
-            priority: 100,
+            priority: 5,
             action: { type: "allowAllRequests" },
             condition: {
               urlFilter: `||${host}^`,
@@ -98,8 +98,25 @@ async function initAdblockState() {
 
 // 1. Inspect navigation events for phishing, malware, and IDN homographs
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status !== "loading" || !tab.url) return;
+  if (!tab.url) return;
   if (tab.url.startsWith("chrome://") || tab.url.startsWith("about:")) return;
+
+  // Re-deliver cached unsafe verdict once document_idle content_guard.js is mounted
+  if (changeInfo.status === "complete") {
+    const stored = await chrome.storage.local.get(`tab_${tabId}`);
+    const cached = stored[`tab_${tabId}`];
+    if (cached && !cached.safe && cached.url === tab.url) {
+      chrome.tabs
+        .sendMessage(tabId, {
+          type: "GENESIS_SEEK_BLOCK_WARNING",
+          verdict: cached,
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  if (changeInfo.status !== "loading") return;
 
   try {
     const resp = await fetch(`${DESKTOP_BRIDGE_URL}${encodeURIComponent(tab.url)}`, {
@@ -240,21 +257,33 @@ async function checkForExtensionUpdates() {
   return updateInfo;
 }
 
+function scheduleUpdateAlarm() {
+  if (chrome.alarms && chrome.alarms.create) {
+    chrome.alarms.create("genesis_seek_update_check", { periodInMinutes: 60 });
+  }
+}
+
 // Initialize adblocker & check for updates on startup and install
 chrome.runtime.onInstalled.addListener(() => {
   initAdblockState().catch(() => {});
   checkForExtensionUpdates().catch(() => {});
+  scheduleUpdateAlarm();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   initAdblockState().catch(() => {});
   checkForExtensionUpdates().catch(() => {});
+  scheduleUpdateAlarm();
 });
 
-// Periodic background check every 60 minutes
-setInterval(() => {
-  checkForExtensionUpdates().catch(() => {});
-}, 60 * 60 * 1000);
+// MV3-safe periodic background check every 60 minutes via chrome.alarms
+if (chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm && alarm.name === "genesis_seek_update_check") {
+      checkForExtensionUpdates().catch(() => {});
+    }
+  });
+}
 
 // Listen for popup & content-script messages
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

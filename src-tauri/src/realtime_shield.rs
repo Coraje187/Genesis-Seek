@@ -62,7 +62,7 @@ impl Default for ShieldState {
             ransomware_canary_guard: true,
             exploit_process_guard: true,
             auto_quarantine_realtime: true,
-            browser_extension_autoload: true,
+            browser_extension_autoload: false,
             shield_mode: DEFAULT_SHIELD_MODE.to_string(),
             last_intel_sync: None,
             encrypted_quarantine: true,
@@ -445,8 +445,19 @@ fn try_spawn_linux_fanotify_shield() -> bool {
         let mut buf = [0u8; 8192];
         loop {
             let n = unsafe { libc::read(fan_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-            if n <= 0 {
-                continue;
+            if n == 0 {
+                break;
+            }
+            if n < 0 {
+                let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                if errno == libc::EINTR {
+                    continue;
+                }
+                if errno == libc::EAGAIN || errno == libc::EWOULDBLOCK {
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                break;
             }
             let mut offset: usize = 0;
             let meta_size = std::mem::size_of::<libc::fanotify_event_metadata>();
@@ -454,7 +465,9 @@ fn try_spawn_linux_fanotify_shield() -> bool {
 
             while offset + meta_size <= n as usize {
                 let meta = unsafe {
-                    *(buf.as_ptr().add(offset) as *const libc::fanotify_event_metadata)
+                    std::ptr::read_unaligned(
+                        buf.as_ptr().add(offset) as *const libc::fanotify_event_metadata,
+                    )
                 };
                 if meta.event_len < meta_size as u32 {
                     break;
@@ -558,7 +571,7 @@ fn try_connect_genesis_seekd_daemon() -> bool {
 /// Real-time file guard:
 /// - On Linux: prefers privilege-separated `genesis-seekd` Unix socket daemon (`SO_PEERCRED`),
 ///   otherwise attempts in-process Tier 1 `fanotify` (`FAN_OPEN_EXEC_PERM | FAN_CLOSE_WRITE`),
-///   and gracefully falls back to Tier 2 (`notify` User-Space Watcher) on `EPERM` without crashing.
+///   while always keeping `SystemWatcherJournal` ransomware rollback active; gracefully falls back to Tier 2 (`notify`).
 /// - On Windows: watches Downloads, Desktop, AppData\Roaming and Temp with `ReadDirectoryChangesW` alongside
 ///   `Win32 Process Suspend` (`NtSuspendProcess`) in `spawn_process_monitor()`.
 pub fn spawn_realtime_file_watcher() {
@@ -567,9 +580,7 @@ pub fn spawn_realtime_file_watcher() {
         if try_connect_genesis_seekd_daemon() {
             // Keep unprivileged GUI user-space watcher running for shadow-journal rollback while
             // genesis-seekd handles root/CAP_SYS_ADMIN fanotify pre-exec blocking.
-        } else if try_spawn_linux_fanotify_shield() {
-            return;
-        } else {
+        } else if !try_spawn_linux_fanotify_shield() {
             set_active_shield_mode("User-Space Watcher");
         }
     }
@@ -785,7 +796,11 @@ fn expected_magic_prefix(ext: &str) -> Option<&'static [u8]> {
 
 fn is_volatile_journal_path(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_ascii_lowercase();
-    if lower.contains("/documents/") || lower.contains("\\documents\\") {
+    if lower.contains("/documents/")
+        || lower.contains("\\documents\\")
+        || lower.contains("/desktop/")
+        || lower.contains("\\desktop\\")
+    {
         return false;
     }
     lower.contains("/downloads/")
@@ -1226,7 +1241,12 @@ impl Drop for BridgeWorkerGuard {
 }
 
 fn header_value<'a>(req: &'a str, header_name: &str) -> Option<&'a str> {
-    req.lines().find_map(|line| {
+    let header_block = req
+        .split_once("\r\n\r\n")
+        .map(|(h, _)| h)
+        .or_else(|| req.split_once("\n\n").map(|(h, _)| h))
+        .unwrap_or(req);
+    header_block.lines().skip(1).find_map(|line| {
         let (name, val) = line.split_once(':')?;
         if name.trim().eq_ignore_ascii_case(header_name) {
             Some(val.trim())
@@ -1242,6 +1262,30 @@ fn is_valid_loopback_host(host: &str) -> bool {
         lower.as_str(),
         "127.0.0.1:49152" | "localhost:49152" | "127.0.0.1" | "localhost" | "[::1]:49152" | "[::1]"
     )
+}
+
+fn is_trusted_origin(origin: &str) -> bool {
+    let low = origin.trim().to_ascii_lowercase();
+    if low.starts_with("moz-extension://")
+        || low.starts_with("chrome-extension://")
+        || low == "tauri://localhost"
+        || low == "https://tauri.localhost"
+    {
+        return true;
+    }
+    if let Some(rest) = low.strip_prefix("http://") {
+        // Exact host match (optionally followed by `:port`), rejecting `http://localhost.evil.com`
+        let host_port = rest.split('/').next().unwrap_or("");
+        if host_port == "localhost" || host_port == "127.0.0.1" {
+            return true;
+        }
+        if let Some((host, port)) = host_port.split_once(':') {
+            return (host == "localhost" || host == "127.0.0.1")
+                && !port.is_empty()
+                && port.chars().all(|c| c.is_ascii_digit());
+        }
+    }
+    false
 }
 
 /// Returns the owner-only (`0600`) runtime path where the per-boot 256-bit gateway bearer token is written.
@@ -1275,12 +1319,22 @@ static GATEWAY_BOOT_TOKEN: Lazy<String> = Lazy::new(|| {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if fs::write(&path, format!("{}\n", token)).is_ok() {
-        #[cfg(unix)]
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            let _ = f.write_all(format!("{}\n", token).as_bytes());
         }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = fs::write(&path, format!("{}\n", token));
     }
     token
 });
@@ -1345,7 +1399,14 @@ fn handle_bridge_connection(
     let first_line = req.lines().next().unwrap_or("");
 
     if first_line.starts_with("OPTIONS ") {
-        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Genesis-Seek-Token, X-Genesis-Seek-Client, X-Filename\r\nConnection: close\r\n\r\n";
+        let origin_ok = header_value(&req, "origin")
+            .map(is_trusted_origin)
+            .unwrap_or(false);
+        let resp = if origin_ok {
+            "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Genesis-Seek-Token, X-Genesis-Seek-Client, X-Filename\r\nConnection: close\r\n\r\n"
+        } else {
+            "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"
+        };
         let _ = stream.write_all(resp.as_bytes());
         return;
     }
@@ -1365,13 +1426,7 @@ fn handle_bridge_connection(
     }
 
     let is_untrusted_web_origin = match header_value(&req, "origin") {
-        Some(origin) => {
-            let low = origin.to_ascii_lowercase();
-            !low.starts_with("moz-extension://")
-                && !low.starts_with("chrome-extension://")
-                && !low.starts_with("http://127.0.0.1")
-                && !low.starts_with("http://localhost")
-        }
+        Some(origin) => !is_trusted_origin(origin),
         None => false,
     };
     let is_cross_site = header_value(&req, "sec-fetch-site")
@@ -1517,59 +1572,67 @@ fn handle_bridge_connection(
             )
         }
     } else if let Some(encoded) = target.strip_prefix("/check?url=") {
-        let raw_param = encoded.split('&').next().unwrap_or("");
-        if raw_param.len() > MAX_BRIDGE_URL_LEN {
+        if restrict_sensitive_endpoint {
             http_json(
-                "400 Bad Request",
-                r#"{"error":"URL parameter exceeds 2048 character safety cap"}"#,
-                true,
+                "403 Forbidden",
+                r#"{"error":"Access denied: /check?url= is restricted to local extension/desktop clients"}"#,
+                false,
             )
         } else {
-            let mut url = percent_decode(raw_param);
-            if url.len() > MAX_BRIDGE_URL_LEN {
-                url.truncate(MAX_BRIDGE_URL_LEN);
-            }
-            let result = if current_shields().web_browser_guard {
-                evaluate_url_safety(&url)
+            let raw_param = encoded.split('&').next().unwrap_or("");
+            if raw_param.len() > MAX_BRIDGE_URL_LEN {
+                http_json(
+                    "400 Bad Request",
+                    r#"{"error":"URL parameter exceeds 2048 character safety cap"}"#,
+                    false,
+                )
             } else {
-                UrlCheckResult {
-                    domain: extract_domain(&url),
-                    url: url.clone(),
-                    safe: true,
-                    category: "Browser Guard Disabled".to_string(),
-                    risk_score: 0,
-                    reason: "Web & Browser Guard is turned off in Genesis Seek.".to_string(),
+                let mut url = percent_decode(raw_param);
+                if url.len() > MAX_BRIDGE_URL_LEN {
+                    url.truncate(MAX_BRIDGE_URL_LEN);
                 }
-            };
-            if !result.safe {
-                if let Ok(mut map) = last_logged.lock() {
-                    if map.len() >= MAX_LOGGED_DOMAINS {
-                        map.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+                let result = if current_shields().web_browser_guard {
+                    evaluate_url_safety(&url)
+                } else {
+                    UrlCheckResult {
+                        domain: extract_domain(&url),
+                        url: url.clone(),
+                        safe: true,
+                        category: "Browser Guard Disabled".to_string(),
+                        risk_score: 0,
+                        reason: "Web & Browser Guard is turned off in Genesis Seek.".to_string(),
+                    }
+                };
+                if !result.safe {
+                    if let Ok(mut map) = last_logged.lock() {
                         if map.len() >= MAX_LOGGED_DOMAINS {
-                            map.clear();
+                            map.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+                            if map.len() >= MAX_LOGGED_DOMAINS {
+                                map.clear();
+                            }
+                        }
+                        let fresh = map
+                            .get(&result.domain)
+                            .map(|t| t.elapsed() > Duration::from_secs(60))
+                            .unwrap_or(true);
+                        if fresh {
+                            map.insert(result.domain.clone(), Instant::now());
+                            log_security_event(
+                                "Browser Guard",
+                                "High",
+                                &format!("Browser Guard Blocked {}", result.category),
+                                &result.url,
+                                "Warning Shown",
+                            );
                         }
                     }
-                    let fresh = map
-                        .get(&result.domain)
-                        .map(|t| t.elapsed() > Duration::from_secs(60))
-                        .unwrap_or(true);
-                    if fresh {
-                        map.insert(result.domain.clone(), Instant::now());
-                        log_security_event(
-                            "Browser Guard",
-                            "High",
-                            &format!("Browser Guard Blocked {}", result.category),
-                            &result.url,
-                            "Warning Shown",
-                        );
-                    }
                 }
+                http_json(
+                    "200 OK",
+                    &serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string()),
+                    false,
+                )
             }
-            http_json(
-                "200 OK",
-                &serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string()),
-                true,
-            )
         }
     } else if target.starts_with("/gateway/scan-email") {
         let valid_token = has_valid_gateway_token(&req);
@@ -1891,5 +1954,24 @@ mod tests {
         assert!(has_valid_gateway_token(&valid_req));
         assert!(!has_valid_gateway_token(spoofed_static_req));
         assert!(!has_valid_gateway_token(wrong_tok_req));
+    }
+
+    #[test]
+    fn bridge_security_rejects_body_smuggled_headers_and_spoofed_localhost_origins() {
+        let smuggled = "POST /gateway/scan-email HTTP/1.0\r\n\r\nHost: 127.0.0.1:49152\r\nAuthorization: Bearer fake";
+        assert!(
+            header_value(smuggled, "host").is_none(),
+            "header_value must never read headers from the HTTP body"
+        );
+        assert!(header_value(smuggled, "authorization").is_none());
+
+        assert!(is_trusted_origin("http://localhost"));
+        assert!(is_trusted_origin("http://localhost:49152"));
+        assert!(is_trusted_origin("http://127.0.0.1:49152"));
+        assert!(is_trusted_origin("chrome-extension://abcdefghijklmnop"));
+        assert!(is_trusted_origin("moz-extension://1234-5678"));
+        assert!(!is_trusted_origin("http://localhost.evil.com"));
+        assert!(!is_trusted_origin("http://127.0.0.1.evil.com"));
+        assert!(!is_trusted_origin("https://attacker.example"));
     }
 }
