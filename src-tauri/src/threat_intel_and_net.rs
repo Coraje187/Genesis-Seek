@@ -752,7 +752,14 @@ fn evaluate_socket_risk(
         if local_port == 389 && !local_is_loopback {
             return (
                 "Suspicious".to_string(),
-                "Unencrypted LDAP listener (Port 389) — CVE-2026-119958 / CVE-2026-70229 exposure"
+                "Unencrypted LDAP listener (Port 389) — CVE-2026-119958 / CVE-2026-70229 / CVE-2026-134624 exposure"
+                    .to_string(),
+            );
+        }
+        if local_port == 2000 && !local_is_loopback {
+            return (
+                "Critical".to_string(),
+                "Exposed Bandwidth Test / btest listener (Port 2000) — CVE-2026-67277 (MikroTik RouterOS KEV) risk"
                     .to_string(),
             );
         }
@@ -772,9 +779,19 @@ fn evaluate_port_risk(port: u16, remote: &str) -> (String, String) {
             "Outbound WAN SMB connection (Port 445/139) — NTLM credential relay / CVE-2024-43451 risk"
                 .to_string(),
         ),
-        389 if !is_private_or_loopback_ip(remote) => (
+        389 | 636 if !is_private_or_loopback_ip(remote) => (
             "Suspicious".to_string(),
-            "Outbound WAN unencrypted LDAP connection (Port 389) — CVE-2026-119958 / NTLM relay risk"
+            "Outbound WAN LDAP/LDAPS connection (Port 389/636) — CVE-2026-119958 / CVE-2026-134624 LDAP SSRF risk"
+                .to_string(),
+        ),
+        2000 if !is_private_or_loopback_ip(remote) => (
+            "Suspicious".to_string(),
+            "WAN MikroTik btest / Bandwidth Test port (2000) — CVE-2026-67277 (CISA KEV) risk"
+                .to_string(),
+        ),
+        3544 if !is_private_or_loopback_ip(remote) => (
+            "Suspicious".to_string(),
+            "WAN Teredo / Xbox Live Networking port (3544) — CVE-2026-112967 exposure"
                 .to_string(),
         ),
         3333 | 14444 | 45700 => (

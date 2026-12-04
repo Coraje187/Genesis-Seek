@@ -1,7 +1,7 @@
 {
   "name": "Genesis-Seek",
   "repoUrl": "https://github.com/Coraje187/Genesis-Seek",
-  "version": "v0.4.2 Enterprise",
+  "version": "v0.4.3 Enterprise",
   "lastUpdated": "2026-12-04",
   "modules": [
     {
@@ -220,6 +220,51 @@
       "category": "Network / RCE",
       "pattern": "cve-2026-61500",
       "mitigatesAttackVector": "Remote Code Execution",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-SEARCH-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-116928 Windows Search Indexer Shell Spawn & search-ms Guard",
+      "category": "Process Monitor / RCE",
+      "pattern": "cve-2026-116928|search-ms:.*crumb=location:",
+      "mitigatesAttackVector": "Remote Code Execution",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-XBOX-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-112967 XboxNetApiSvc & Teredo Surface Audit",
+      "category": "Network / RCE",
+      "pattern": "cve-2026-112967",
+      "mitigatesAttackVector": "Remote Code Execution",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-SHELL-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-96951 / CVE-2026-81963 / CVE-2026-85880 Windows Shell, Update Junction & ALPC Guard",
+      "category": "Privilege Escalation",
+      "pattern": "cve-2026-96951|cve-2026-81963|cve-2026-85880",
+      "mitigatesAttackVector": "Local Privilege Escalation",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-SP-BROW-01",
+      "targetOS": "both",
+      "name": "CVE-2026-65660 SharePoint w3wp & CVE-2026-125350 / CVE-2026-87491 Browser Sandbox Escape Guard",
+      "category": "Process Monitor / RCE",
+      "pattern": "cve-2026-65660|cve-2026-125350|cve-2026-87491|cve-2026-134624|cve-2026-19490",
+      "mitigatesAttackVector": "Remote Code Execution",
+      "enabled": true
+    },
+    {
+      "id": "SIG-LIN-KEV-2026",
+      "targetOS": "linux",
+      "name": "CVE-2026-123158 OpenSSH, CVE-2026-46300 IPsec ESP, CVE-2026-53266 ebtables, CVE-2025-39964 AF_ALG, CVE-2025-39682 kTLS & CVE-2026-67277 btest",
+      "category": "Kernel & Network Defense",
+      "pattern": "cve-2026-123158|cve-2026-46300|cve-2026-53266|cve-2025-39964|cve-2025-39682|cve-2026-67277",
+      "mitigatesAttackVector": "Kernel & Network Exploitation",
       "enabled": true
     }
   ]

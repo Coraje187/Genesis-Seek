@@ -196,3 +196,51 @@ rule Genesis_Rejetto_HFS_Cookie_Forge_CVE_2026_61500 {
     condition:
         any of them
 }
+
+rule Genesis_Windows_Search_And_Xbox_CVE_2026_116928_112967 {
+    meta:
+        cve = "CVE-2026-116928"
+        category = "Defense.WindowsServices"
+        severity = "Critical"
+        description = "Detects suspicious search-ms remote UNC queries and XboxNetApiSvc CVE references"
+    strings:
+        $re = /(cve[-_]2026[-_]116928|cve[-_]2026[-_]112967|search-ms:.{0,250}crumb=location:\\\\)/is
+    condition:
+        any of them
+}
+
+rule Genesis_Windows_Shell_Update_ALPC_CVE_2026_96951_81963_85880 {
+    meta:
+        cve = "CVE-2026-96951"
+        category = "Defense.WindowsPrivilege"
+        severity = "Critical"
+        description = "Detects indicators for Windows Shell command injection, Update Stack junction abuse, and ALPC heap overflow"
+    strings:
+        $re = /(cve[-_]2026[-_]96951|cve[-_]2026[-_]81963|cve[-_]2026[-_]85880)/is
+    condition:
+        any of them
+}
+
+rule Genesis_SharePoint_Browser_Edge_KEV_2026 {
+    meta:
+        cve = "CVE-2026-65660"
+        category = "Defense.WebAndBrowser"
+        severity = "Critical"
+        description = "Detects CVE indicators for SharePoint RCE, Chromium/Edge XML UAF and V8 OOB, MailAssure LDAP SSRF, and NetScaler auth bypass"
+    strings:
+        $re = /(cve[-_]2026[-_]65660|cve[-_]2026[-_]125350|cve[-_]2026[-_]87491|cve[-_]2026[-_]134624|cve[-_]2026[-_]19490)/is
+    condition:
+        any of them
+}
+
+rule Genesis_Linux_OpenSSH_IPsec_Ebtables_kTLS_KEV_2026 {
+    meta:
+        cve = "CVE-2026-123158"
+        category = "Defense.LinuxKernelAndNet"
+        severity = "Critical"
+        description = "Detects CVE indicators for OpenSSH auth bypass, Linux IPsec ESP, ebtables SNAT, AF_ALG race, kTLS receive path, and MikroTik btest"
+    strings:
+        $re = /(cve[-_]2026[-_]123158|cve[-_]2026[-_]46300|cve[-_]2026[-_]53266|cve[-_]2025[-_]39964|cve[-_]2025[-_]39682|cve[-_]2026[-_]67277)/is
+    condition:
+        any of them
+}

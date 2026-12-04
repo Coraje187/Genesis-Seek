@@ -40,44 +40,41 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.2' }}
+          tag_name: ${{ github.ref_name || 'v0.4.3' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            ## 🛡️ Genesis Seek Enterprise v0.4.2 — Linux IPv6 Netfilter / NFS2ROOT / CopyFail Posture, Windows AD/LDAP Hardening & Self-Hardening
+            ## 🛡️ Genesis Seek Enterprise v0.4.3 — Full 2026 CISA KEV Coverage (Windows & Linux)
 
-            ### 🚀 What's New in v0.4.2:
-            * **Linux Kernel CVE Exposure & IPv6 Posture (`system_audit.rs`, `kernel_defense.rs`)**:
-              - Audits **`CVE-2026-139281`** (Linux Netfilter `nf_conntrack` IPv6 stateful firewall bypass) with explicit opt-in `sysctl` IPv6 mitigation (`net.ipv6.conf.all.disable_ipv6 = 1`), **`CVE-2026-99362`** ("NFS2ROOT" `nfsd` / TCP `:2049` exposure with upstream LTS kernel patch threshold verification), **`CVE-2026-31431`** ("CopyFail" `algif_aead` LPE surface), and IPv6 ICMP redirect blocking (`net.ipv6.conf.all.accept_redirects = 0`).
-              - Fixed `kernel_defense.rs` skipping `kptr_restrict` and `unprivileged_bpf_disabled` checks when MPTCP is not compiled into the kernel.
+            ### 🚀 What's New in v0.4.3:
+            * **Windows & Microsoft Ecosystem ASR & Posture (`process_guard.rs`, `system_audit.rs`, `threat_intel_and_net.rs`)**:
+              - **`CVE-2026-116928` (Windows Search RCE):** Blocks `SearchIndexer.exe`/`SearchProtocolHost.exe`/`SearchFilterHost.exe` spawning shells/LOLBins, blocks malicious `search-ms:` remote UNC queries, and adds opt-in `WSearch` service audit/hardening.
+              - **`CVE-2026-112967` (Xbox Live Networking RCE):** Audits `XboxNetApiSvc` with opt-in 1-click disable (`Start = 4`) and flags WAN Teredo (`:3544`) sockets.
+              - **`CVE-2026-96951` (Windows Shell Cmd Injection) & `CVE-2026-81963` (Update Stack Junction LPE):** Blocks chained LOLBin command injection and `mklink`/junction creation targeting `Windows\Temp`/`SoftwareDistribution`, and audits both directories for anomalous NTFS reparse points.
+              - **`CVE-2026-65660` (SharePoint RCE) & `CVE-2026-125350` / `CVE-2026-87491` (Chromium/Edge XML & V8):** Blocks `w3wp.exe` and Chromium/Edge browser processes spawning shells/LOLBins.
+              - **`CVE-2026-119958` / `CVE-2026-70229` / `CVE-2026-134624` / `CVE-2026-19490` / `CVE-2026-85880`:** Audits LDAP/SMB signing, Vulnerable Driver Blocklist, Defender RTP & Firewall, flags WAN LDAP/LDAPS (`:389`/`:636`), and adds YARA coverage.
+            * **Linux Kernel & Network Services Hardening (`system_audit.rs`, `kernel_defense.rs`, `threat_intel_and_net.rs`, `process_guard.rs`)**:
+              - **`CVE-2026-139281` (IPv6 Netfilter Bypass), `CVE-2026-99362` (NFS2ROOT `:2049`), `CVE-2026-31431` (CopyFail), `CVE-2025-39964` (AF_ALG Race), `CVE-2026-46300` (IPsec ESP), `CVE-2026-53266` (ebtables SNAT), `CVE-2025-39682` (kTLS), `CVE-2026-123158` (OpenSSH `:22`), `CVE-2026-67277` (MikroTik `btest` `:2000`):** Full kernel module / port exposure posture checks, Linux `/proc/net/tcp6` IPv6 socket inspection, `unshare` + `ebtables`/`AF_ALG` process blocking, and opt-in `sysctl` / `/etc/modprobe.d/` blacklisting.
             * **Self-Hardening Security Fixes (`system_audit.rs`)**:
-              - Eliminated predictable `/tmp/genesis-seek-hardening.conf` staging file (CWE-377 symlink/TOCTOU race) during privileged `pkexec` sysctl writes via direct quoted heredoc.
-              - Fixed operator precedence bug in `FIREWALL_ACTIVE` auto-fix detection.
-            * **IPv6 Socket Inspector & Exposed Service Detection (`threat_intel_and_net.rs`)**:
-              - Added Linux `/proc/net/tcp6` IPv6 socket inspection and upgraded `is_private_or_loopback_ip` to full IPv4/IPv6 + IPv4-mapped IPv6 `IpAddr` parsing.
-              - Flags exposed NFS listeners (`:2049`, `CVE-2026-99362`) and unencrypted WAN/exposed LDAP sockets (`:389`, `CVE-2026-119958` / `CVE-2026-70229`).
-            * **Expanded Windows Host & AD Posture (`system_audit.rs`, `kernel_defense.rs`)**:
-              - Added Windows registry audits and 1-click hardening for **LDAP Client Signing** (`CVE-2026-70229` / `CVE-2026-119958`), **SMB Server Signing**, **Vulnerable Driver Blocklist** (`CVE-2024-21338`), **Windows Defender Firewall**, and **Defender Real-Time Protection**.
-            * **2026 CVE YARA Heuristics (`rules/cve_sentinel_heuristics.yar`, `sentinel_profile.json`)**:
-              - Added detection rules for `CVE-2026-139281`, `CVE-2026-99362`, `CVE-2026-31431`, `CVE-2026-119958` / `CVE-2026-70229`, and `CVE-2026-61500` (Rejetto HFS CISA KEV).
+              - Eliminated predictable `/tmp` sysctl staging file (CWE-377) and fixed `FIREWALL_ACTIVE` precedence & non-MPTCP KSPP audit bugs.
 
             ### 🌐 Browser Guard Extensions:
             * **Google Chrome, Microsoft Edge & Brave:**
-              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.2.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.2.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
+              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.3.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.3.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
             * **Mozilla Firefox:**
-              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
-              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.zip).
+              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
+              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.zip).
 
             ### 🪟 Windows Desktop Application:
-            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/genesis-seek.exe)
-            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.2_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis.Seek_0.4.2_x64-setup.exe)
-            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.2_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis.Seek_0.4.2_x64_en-US.msi)
-            * **Complete Portable Archive:** [`genesis-seek-v0.4.2-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/genesis-seek-v0.4.2-windows-x86_64.zip)
+            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/genesis-seek.exe)
+            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.3_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis.Seek_0.4.3_x64-setup.exe)
+            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.3_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis.Seek_0.4.3_x64_en-US.msi)
+            * **Complete Portable Archive:** [`genesis-seek-v0.4.3-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/genesis-seek-v0.4.3-windows-x86_64.zip)
 
             ### 🐧 Linux Desktop Application:
-            * **Standalone AppImage:** [`Genesis-Seek-0.4.2-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-0.4.2-x86_64.AppImage)
-            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.2_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis.Seek_0.4.2_amd64.deb)
-            * **Portable Tarball:** [`genesis-seek-v0.4.2-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/genesis-seek-v0.4.2-linux-x86_64.tar.gz)
+            * **Standalone AppImage:** [`Genesis-Seek-0.4.3-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-0.4.3-x86_64.AppImage)
+            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.3_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis.Seek_0.4.3_amd64.deb)
+            * **Portable Tarball:** [`genesis-seek-v0.4.3-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/genesis-seek-v0.4.3-linux-x86_64.tar.gz)
             * **1-Line Terminal Installer:** `curl -sSL https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh | bash`
 
             ---
@@ -127,7 +124,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${{ github.ref_name }}"
-          if [ -z "$VER" ]; then VER="v0.4.2"; fi
+          if [ -z "$VER" ]; then VER="v0.4.3"; fi
           CLEAN_VER="${VER#v}"
           TAR_NAME="genesis-seek-${VER}-linux-x86_64.tar.gz"
           tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek
@@ -175,7 +172,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.2' }}
+          tag_name: ${{ github.ref_name || 'v0.4.3' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           files: |

@@ -496,27 +496,125 @@ pub fn run_system_audit() -> SystemAuditReport {
         });
     }
 
-    // CVE-2026-31431 ("CopyFail"): Linux AF_ALG algif_aead Local Privilege Escalation
-    let algif_aead_loaded = Path::new("/sys/module/algif_aead").exists();
+    // CVE-2026-31431 ("CopyFail") & CVE-2025-39964: Linux AF_ALG Crypto Socket LPE / Race
+    let af_alg_loaded = Path::new("/sys/module/algif_aead").exists()
+        || Path::new("/sys/module/af_alg").exists()
+        || Path::new("/sys/module/algif_skcipher").exists()
+        || Path::new("/sys/module/algif_hash").exists();
     findings.push(AuditFinding {
         id: "CVE_2026_31431_COPYFAIL_AF_ALG".into(),
         category: "Kernel CVE Exposure".into(),
-        title: "Linux AF_ALG Crypto LPE Surface (CVE-2026-31431 / CopyFail)".into(),
-        status: if algif_aead_loaded { "WARN".into() } else { "PASS".into() },
-        current_value: if algif_aead_loaded {
-            format!("algif_aead Module Loaded (Kernel {})", kernel_release)
+        title: "Linux AF_ALG Crypto Surface (CVE-2026-31431 / CVE-2025-39964)".into(),
+        status: if af_alg_loaded { "WARN".into() } else { "PASS".into() },
+        current_value: if af_alg_loaded {
+            format!("AF_ALG / algif_* Loaded (Kernel {})", kernel_release)
         } else {
-            "algif_aead Not Loaded".into()
+            "AF_ALG Modules Not Loaded".into()
         },
-        expected_value: "algif_aead Unloaded or Kernel Patched".into(),
-        severity: if algif_aead_loaded { "High".into() } else { "Low".into() },
-        description: if algif_aead_loaded {
-            "CVE-2026-31431 (CopyFail): algif_aead is loaded in kernel memory. On unpatched kernels, local users can corrupt page-cache of readable setuid binaries for root LPE / container escape. Update kernel or blacklist algif_aead if unused.".into()
+        expected_value: "AF_ALG Unloaded/Blacklisted or Kernel Patched".into(),
+        severity: if af_alg_loaded { "High".into() } else { "Low".into() },
+        description: if af_alg_loaded {
+            "CVE-2026-31431 (CopyFail) & CVE-2025-39964 (CISA KEV): AF_ALG crypto socket modules are loaded. On unpatched kernels, concurrent AF_ALG writes or algif_aead page-cache corruption allow root LPE and container escape. Update kernel or blacklist algif_* modules if unused.".into()
         } else {
-            "algif_aead kernel crypto module is not currently loaded.".into()
+            "AF_ALG kernel crypto modules are not currently loaded.".into()
+        },
+        can_auto_fix: af_alg_loaded,
+        fix_description: "Opt-in mitigation: blacklist af_alg/algif_* in /etc/modprobe.d/99-genesis-seek-blacklist.conf".into(),
+    });
+
+    // CVE-2026-46300 (CISA KEV): Linux Kernel IPsec / ESP Socket Buffer Coalescing
+    let ipsec_esp_loaded = Path::new("/sys/module/esp4").exists()
+        || Path::new("/sys/module/esp6").exists()
+        || Path::new("/sys/module/xfrm_user").exists();
+    findings.push(AuditFinding {
+        id: "CVE_2026_46300_IPSEC_ESP".into(),
+        category: "Kernel CVE Exposure".into(),
+        title: "Linux IPsec / ESP Page-Cache Corruption Surface (CVE-2026-46300)".into(),
+        status: if ipsec_esp_loaded { "WARN".into() } else { "PASS".into() },
+        current_value: if ipsec_esp_loaded {
+            format!("IPsec ESP / XFRM Modules Loaded (Kernel {})", kernel_release)
+        } else {
+            "IPsec ESP Modules Not Loaded".into()
+        },
+        expected_value: "ESP Modules Unused or Kernel Patched".into(),
+        severity: if ipsec_esp_loaded { "High".into() } else { "Low".into() },
+        description: if ipsec_esp_loaded {
+            "CVE-2026-46300 (CISA KEV): IPsec ESP / xfrm modules are loaded. Unpatched kernels can corrupt page-cache-backed data during ESP decryption (exploited in the wild to plant webshells). Ensure your Linux kernel is patched.".into()
+        } else {
+            "IPsec ESP kernel modules (esp4/esp6/xfrm_user) are not loaded.".into()
         },
         can_auto_fix: false,
-        fix_description: "Update Linux kernel and optionally blacklist algif_aead in /etc/modprobe.d/.".into(),
+        fix_description: "Update Linux kernel and monitor webroot / read-only files for unexpected modifications.".into(),
+    });
+
+    // CVE-2026-53266 (CISA KEV): Linux Kernel ebtables SNAT OOB Write
+    let ebt_snat_loaded = Path::new("/sys/module/ebt_snat").exists()
+        || Path::new("/sys/module/ebtables").exists();
+    findings.push(AuditFinding {
+        id: "CVE_2026_53266_EBTABLES_SNAT".into(),
+        category: "Kernel CVE Exposure".into(),
+        title: "Linux ebtables SNAT OOB Write Surface (CVE-2026-53266)".into(),
+        status: if ebt_snat_loaded { "WARN".into() } else { "PASS".into() },
+        current_value: if ebt_snat_loaded {
+            format!("ebtables / ebt_snat Loaded (Kernel {})", kernel_release)
+        } else {
+            "ebtables / ebt_snat Not Loaded".into()
+        },
+        expected_value: "ebtables Blacklisted or Kernel Patched".into(),
+        severity: if ebt_snat_loaded { "Critical".into() } else { "Low".into() },
+        description: if ebt_snat_loaded {
+            "CVE-2026-53266 (CISA KEV): ebtables / ebt_snat is loaded. On unpatched kernels, ARP sender hardware address rewrite causes an OOB write into splice-imported file pages. Patch kernel or blacklist ebt_snat/ebtables if unused.".into()
+        } else {
+            "ebtables / ebt_snat kernel modules are not loaded.".into()
+        },
+        can_auto_fix: ebt_snat_loaded,
+        fix_description: "Opt-in mitigation: blacklist ebt_snat & ebtables in /etc/modprobe.d/99-genesis-seek-blacklist.conf".into(),
+    });
+
+    // CVE-2025-39682 (CISA KEV): Linux Kernel kTLS Receive Path Bypass
+    let ktls_loaded = Path::new("/sys/module/tls").exists();
+    findings.push(AuditFinding {
+        id: "CVE_2025_39682_KTLS".into(),
+        category: "Kernel CVE Exposure".into(),
+        title: "Linux Kernel kTLS Receive Path Surface (CVE-2025-39682)".into(),
+        status: if ktls_loaded { "WARN".into() } else { "PASS".into() },
+        current_value: if ktls_loaded {
+            format!("kTLS (tls) Module Loaded (Kernel {})", kernel_release)
+        } else {
+            "kTLS Module Not Loaded".into()
+        },
+        expected_value: "kTLS Blacklisted or Kernel Patched".into(),
+        severity: if ktls_loaded { "High".into() } else { "Low".into() },
+        description: if ktls_loaded {
+            "CVE-2025-39682 (CISA KEV): The kernel TLS (tls) module is loaded. Unpatched kernels mishandle zero-length TLS records in rx_list recvmsg() processing. Patch kernel or blacklist the tls module if not required.".into()
+        } else {
+            "Linux kTLS (tls) kernel module is not loaded.".into()
+        },
+        can_auto_fix: ktls_loaded,
+        fix_description: "Opt-in mitigation: blacklist tls kernel module in /etc/modprobe.d/99-genesis-seek-blacklist.conf".into(),
+    });
+
+    // CVE-2026-123158 (CISA KEV): OpenSSH Authentication Bypass Exposure
+    let ssh_listening = is_tcp_port_listening(22);
+    findings.push(AuditFinding {
+        id: "CVE_2026_123158_OPENSSH".into(),
+        category: "SSH & Authentication".into(),
+        title: "OpenSSH Server Exposure & Auth Bypass Check (CVE-2026-123158)".into(),
+        status: if ssh_listening { "WARN".into() } else { "PASS".into() },
+        current_value: if ssh_listening {
+            "TCP Port 22 (sshd) Listening".into()
+        } else {
+            "Port 22 Closed / sshd Inactive".into()
+        },
+        expected_value: "Patched openssh-server & Restricted Port 22".into(),
+        severity: if ssh_listening { "High".into() } else { "Low".into() },
+        description: if ssh_listening {
+            "CVE-2026-123158 (CISA KEV): sshd is listening on TCP port 22. Ensure openssh-server is upgraded to the latest patched build to prevent unexpected-status-code authentication bypass, and restrict port 22 via firewall.".into()
+        } else {
+            "OpenSSH server is not listening on TCP port 22.".into()
+        },
+        can_auto_fix: false,
+        fix_description: "Upgrade openssh-server via your package manager and firewall TCP port 22.".into(),
     });
 
     // 3. Mandatory Access Control (AppArmor / SELinux / Landlock LSM)
@@ -899,6 +997,95 @@ pub fn run_system_audit() -> SystemAuditReport {
         fix_description: "Re-enable Real-Time Protection in Windows Security.".into(),
     });
 
+    // 8. Check Xbox Live Networking Service (CVE-2026-112967, CVSS 9.8 RCE)
+    let xbox_start = query_win_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\XboxNetApiSvc",
+        "Start",
+    );
+    let xbox_disabled = xbox_start.map(|v| v == 4).unwrap_or(true);
+    findings.push(AuditFinding {
+        id: "WIN_XBOX_NET_SVC".into(),
+        category: "Windows Network & AD".into(),
+        title: "Xbox Live Networking Service Disabled (CVE-2026-112967)".into(),
+        status: if xbox_disabled { "PASS".into() } else { "WARN".into() },
+        current_value: match xbox_start {
+            Some(4) => "Disabled (4)".into(),
+            Some(v) => format!("Enabled / Manual (Start = {})", v),
+            None => "Not Installed".into(),
+        },
+        expected_value: "Disabled (Start = 4) if unused".into(),
+        severity: if xbox_disabled { "Low".into() } else { "High".into() },
+        description: "CVE-2026-112967 (CVSS 9.8 RCE): Disabling XboxNetApiSvc when unused eliminates the Teredo/Xbox networking RCE attack surface.".into(),
+        can_auto_fix: !xbox_disabled,
+        fix_description: "Opt-in mitigation: disable XboxNetApiSvc (Start = 4, requires Administrator)".into(),
+    });
+
+    // 9. Check Windows Search Service (CVE-2026-116928, CVSS 9.8 RCE)
+    let wsearch_start = query_win_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\WSearch",
+        "Start",
+    );
+    let wsearch_disabled = wsearch_start.map(|v| v == 4).unwrap_or(true);
+    findings.push(AuditFinding {
+        id: "WIN_WSEARCH_SERVICE".into(),
+        category: "Windows Host Policy".into(),
+        title: "Windows Search Service Exposure (CVE-2026-116928)".into(),
+        status: if wsearch_disabled { "PASS".into() } else { "WARN".into() },
+        current_value: match wsearch_start {
+            Some(4) => "Disabled (4)".into(),
+            Some(v) => format!("Enabled (Start = {})", v),
+            None => "Not Installed".into(),
+        },
+        expected_value: "Patched Windows or Disabled on Servers (Start = 4)".into(),
+        severity: if wsearch_disabled { "Low".into() } else { "Medium".into() },
+        description: "CVE-2026-116928 (CVSS 9.8 RCE): Genesis Seek Process Monitor blocks SearchIndexer.exe/SearchProtocolHost.exe shell spawns; patch Windows or disable WSearch on servers.".into(),
+        can_auto_fix: !wsearch_disabled,
+        fix_description: "Opt-in mitigation: disable WSearch service (Start = 4, requires Administrator)".into(),
+    });
+
+    // 10. Check Windows\Temp and SoftwareDistribution for anomalous NTFS junctions/reparse points (CVE-2026-81963)
+    let mut suspect_junctions = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        for rel in ["Temp", r"SoftwareDistribution\Download"] {
+            let dir = Path::new(&sys_root).join(rel);
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten().take(200) {
+                    let p = entry.path();
+                    if let Ok(meta) = fs::symlink_metadata(&p) {
+                        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                            suspect_junctions.push(p.display().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let junctions_clean = suspect_junctions.is_empty();
+    findings.push(AuditFinding {
+        id: "WIN_UPDATE_TEMP_JUNCTION".into(),
+        category: "Windows Kernel Policy".into(),
+        title: "Windows Update / Temp NTFS Junction Audit (CVE-2026-81963)".into(),
+        status: if junctions_clean { "PASS".into() } else { "FAIL".into() },
+        current_value: if junctions_clean {
+            "0 Anomalous Reparse Points".into()
+        } else {
+            format!("{} Reparse Point(s) Flagged", suspect_junctions.len())
+        },
+        expected_value: "0 Reparse Points in Windows\\Temp & SoftwareDistribution".into(),
+        severity: if junctions_clean { "Low".into() } else { "Critical".into() },
+        description: if junctions_clean {
+            "No anomalous NTFS junctions/symlinks found in Windows\\Temp or SoftwareDistribution\\Download.".into()
+        } else {
+            format!("CVE-2026-81963 (CISA KEV) LPE indicator — flagged junctions: {}", suspect_junctions.join(" | "))
+        },
+        can_auto_fix: false,
+        fix_description: "Inspect and remove unauthorized NTFS junctions in Windows\\Temp and patch Windows Update Stack.".into(),
+    });
+
     let total_checks = findings.len();
     let passed_checks = findings.iter().filter(|f| f.status == "PASS").count();
     let warnings_count = findings.iter().filter(|f| f.status == "WARN").count();
@@ -933,6 +1120,7 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
     #[cfg(target_os = "linux")]
     {
         let mut sysctl_lines = Vec::new();
+        let mut modprobe_lines = Vec::new();
         let mut shell_cmds = Vec::new();
 
         let wants = |id: &str| apply_all || fix_ids.iter().any(|x| x == id);
@@ -989,6 +1177,21 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
             sysctl_lines.push("net.ipv6.conf.default.disable_ipv6 = 1");
         }
 
+        // Explicit opt-in kernel module blacklisting (ebtables/ebt_snat, AF_ALG, kTLS)
+        if explicitly_wants("CVE_2026_53266_EBTABLES_SNAT") {
+            modprobe_lines.push("install ebt_snat /bin/true");
+            modprobe_lines.push("install ebtables /bin/true");
+        }
+        if explicitly_wants("CVE_2026_31431_COPYFAIL_AF_ALG") {
+            modprobe_lines.push("install algif_aead /bin/true");
+            modprobe_lines.push("install algif_skcipher /bin/true");
+            modprobe_lines.push("install algif_hash /bin/true");
+            modprobe_lines.push("install af_alg /bin/true");
+        }
+        if explicitly_wants("CVE_2025_39682_KTLS") {
+            modprobe_lines.push("install tls /bin/true");
+        }
+
         if !sysctl_lines.is_empty() {
             // Write directly inside the privileged command via a quoted heredoc — avoids
             // predictable /tmp symlink/TOCTOU races (CWE-377).
@@ -1000,6 +1203,19 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
             shell_cmds.push(format!(
                 "cat <<'GENESIS_SYSCTL_EOF' > {conf}\n{body}\nGENESIS_SYSCTL_EOF\nchmod 644 {conf} && sysctl -p {conf}",
                 conf = conf_path,
+                body = content
+            ));
+        }
+
+        if !modprobe_lines.is_empty() {
+            let bl_path = "/etc/modprobe.d/99-genesis-seek-blacklist.conf";
+            let content = format!(
+                "# Genesis Seek Opt-In Kernel Module Hardening\n{}",
+                modprobe_lines.join("\n")
+            );
+            shell_cmds.push(format!(
+                "mkdir -p /etc/modprobe.d && cat <<'GENESIS_MODPROBE_EOF' >> {bl}\n{body}\nGENESIS_MODPROBE_EOF\nchmod 644 {bl}",
+                bl = bl_path,
                 body = content
             ));
         }
@@ -1056,6 +1272,7 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
     #[cfg(target_os = "windows")]
     {
         let wants = |id: &str| apply_all || fix_ids.iter().any(|x| x == id);
+        let explicitly_wants = |id: &str| fix_ids.iter().any(|x| x == id);
 
         if wants("WIN_HIDE_FILE_EXT") {
             let _ = std::process::Command::new("reg")
@@ -1075,6 +1292,16 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
         if wants("WIN_SMB_SIGNING") {
             let _ = std::process::Command::new("reg")
                 .args(["add", r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters", "/v", "RequireSecuritySignature", "/t", "REG_DWORD", "/d", "1", "/f"])
+                .output();
+        }
+        if explicitly_wants("WIN_XBOX_NET_SVC") {
+            let _ = std::process::Command::new("reg")
+                .args(["add", r"HKLM\SYSTEM\CurrentControlSet\Services\XboxNetApiSvc", "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"])
+                .output();
+        }
+        if explicitly_wants("WIN_WSEARCH_SERVICE") {
+            let _ = std::process::Command::new("reg")
+                .args(["add", r"HKLM\SYSTEM\CurrentControlSet\Services\WSearch", "/v", "Start", "/t", "REG_DWORD", "/d", "4", "/f"])
                 .output();
         }
         Ok(run_system_audit())

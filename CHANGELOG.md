@@ -5,6 +5,30 @@
 
 ---
 
+## [v0.4.3 Enterprise] — 2026-12-04
+### Full 2026 CISA KEV Coverage: Windows Search/Xbox/Shell/Update/ALPC/SharePoint/Browser ASR & Linux OpenSSH/IPsec/ebtables/AF_ALG/kTLS/btest Hardening
+
+#### 🛡️ Windows & Microsoft Ecosystem Hardening (9 Gaps Closed)
+- **Process Monitor Behavioral ASR (`src-tauri/src/process_guard.rs`)**:
+  - **`CVE-2026-116928` (Windows Search RCE):** Blocks `SearchIndexer.exe`, `SearchProtocolHost.exe`, and `SearchFilterHost.exe` spawning shells/LOLBins, plus malicious `search-ms:` remote UNC queries.
+  - **`CVE-2026-65660` (Microsoft SharePoint RCE):** Blocks `w3wp.exe` spawning PowerShell/cmd/LOLBin payloads.
+  - **`CVE-2026-125350` & `CVE-2026-87491` (Chromium / Edge XML UAF & V8 OOB):** Blocks browser processes (`chrome.exe`, `msedge.exe`, `brave.exe`, Linux Chromium/Edge) spawning shells/LOLBins.
+  - **`CVE-2026-96951` (Windows Shell Command Injection):** Detects chained LOLBin/shell command-injection arguments in `explorer.exe`/`cmd.exe`/`rundll32.exe`/`powershell.exe`.
+  - **`CVE-2026-81963` (Windows Update Stack Junction LPE):** Blocks `mklink /J` / `New-Item -ItemType Junction|SymbolicLink` targeting `Windows\Temp` or `SoftwareDistribution`, and audits both directories for anomalous NTFS reparse points in System Audit.
+- **Windows Service & Posture Audits (`src-tauri/src/system_audit.rs`, `src-tauri/src/threat_intel_and_net.rs`)**:
+  - **`CVE-2026-112967` (Xbox Live Networking Service RCE):** Audits `XboxNetApiSvc` status with opt-in 1-click disable (`Start = 4`) and flags WAN Teredo (`:3544`) sockets.
+  - **`CVE-2026-134624` & `CVE-2026-19490` (MailAssure LDAP SSRF & NetScaler Auth Bypass):** Flags WAN LDAP/LDAPS (`:389`/`:636`) connections and adds YARA/profile coverage alongside `CVE-2026-85880` (ALPC).
+
+#### 🐧 Linux Kernel & Network Services Hardening (6 Gaps Closed)
+- **System Posture Audit & Opt-In Module Blacklisting (`src-tauri/src/system_audit.rs`)**:
+  - **`CVE-2026-123158` (OpenSSH Auth Bypass):** Audits TCP port `22` (`sshd`) exposure and flags unhardened hosts to upgrade `openssh-server`.
+  - **`CVE-2026-46300` (Linux IPsec / ESP Page-Cache Corruption):** Audits loaded `esp4`/`esp6`/`xfrm_user` kernel modules.
+  - **`CVE-2026-53266` (Linux ebtables SNAT OOB Write):** Audits `ebt_snat`/`ebtables` modules, blocks `unshare` + `ebtables` exploit invocations in Process Monitor, and offers opt-in `/etc/modprobe.d/99-genesis-seek-blacklist.conf` blacklisting.
+  - **`CVE-2025-39964` (AF_ALG Crypto Socket Race) & `CVE-2025-39682` (kTLS Receive Path):** Audits `af_alg`/`algif_*` and `tls` (kTLS) kernel modules with opt-in modprobe blacklisting.
+  - **`CVE-2026-67277` (MikroTik RouterOS `btest`):** Flags exposed/WAN TCP port `2000` (`btest`) in Socket Inspector.
+
+---
+
 ## [v0.4.2 Enterprise] — 2026-12-04
 ### Linux IPv6 Netfilter / NFS2ROOT / CopyFail Posture, Windows AD/LDAP Hardening & Self-Hardening Fixes
 
