@@ -135,6 +135,12 @@
     bridgeEl.textContent = "Standalone Heuristics Mode";
   }
 
+  // Populate extension version dynamically from manifest.json
+  const extVerEl = document.getElementById("ext-version");
+  if (extVerEl && chrome.runtime && chrome.runtime.getManifest) {
+    extVerEl.textContent = `v${chrome.runtime.getManifest().version}`;
+  }
+
   // Handle update banner
   const updateBanner = document.getElementById("update-banner");
   const updateVerLabel = document.getElementById("update-ver-label");

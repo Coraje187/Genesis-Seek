@@ -59,6 +59,7 @@ $chromeManifest = @"
   "permissions": [
     "tabs",
     "storage",
+    "alarms",
     "declarativeNetRequest"
   ],
   "host_permissions": [
@@ -81,6 +82,11 @@ $chromeManifest = @"
         "id": "genesis_seek_blocklist",
         "enabled": true,
         "path": "rules.json"
+      },
+      {
+        "id": "genesis_seek_adblock",
+        "enabled": true,
+        "path": "adblock_rules.json"
       }
     ]
   },
@@ -120,6 +126,7 @@ $ffManifest = @"
   "permissions": [
     "tabs",
     "storage",
+    "alarms",
     "declarativeNetRequest"
   ],
   "host_permissions": [
@@ -148,6 +155,11 @@ $ffManifest = @"
         "id": "genesis_seek_blocklist",
         "enabled": true,
         "path": "rules.json"
+      },
+      {
+        "id": "genesis_seek_adblock",
+        "enabled": true,
+        "path": "adblock_rules.json"
       }
     ]
   },

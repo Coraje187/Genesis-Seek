@@ -2,7 +2,10 @@
 const DESKTOP_BRIDGE_URL = "http://127.0.0.1:49152/check?url=";
 const DESKTOP_BRIDGE_STATUS = "http://127.0.0.1:49152/status";
 const GITHUB_RELEASE_API = "https://api.github.com/repos/Coraje187/Genesis-Seek/releases/latest";
-const CURRENT_EXTENSION_VERSION = "0.4.5";
+const CURRENT_EXTENSION_VERSION =
+  (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest
+    ? chrome.runtime.getManifest().version
+    : "0.4.6.1");
 const ADBLOCK_RULESET_ID = "genesis_seek_adblock";
 const ADBLOCK_ALLOW_RULE_BASE = 20001;
 
