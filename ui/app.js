@@ -1350,14 +1350,14 @@ async function refreshQuarantine() {
       (item, idx) => `
     <tr>
       <td style="white-space:nowrap;">${escapeHtml(formatTime(item.quarantined_at))}</td>
-      <td><strong>${escapeHtml(item.threat_name)}</strong></td>
-      <td><span class="sev-badge sev-${escapeHtml(item.severity)}">${escapeHtml(item.severity)}</span></td>
-      <td style="max-width:300px;word-break:break-all;"><code style="white-space:normal;word-break:break-all;">${escapeHtml(item.original_path)}</code></td>
-      <td class="muted small" style="white-space:nowrap;"><code>${escapeHtml(String(item.sha256 || "").slice(0, 12))}...</code></td>
+      <td style="max-width:220px;word-break:break-word;"><strong>${escapeHtml(item.threat_name)}</strong></td>
+      <td style="white-space:nowrap;"><span class="sev-badge sev-${escapeHtml(item.severity)}">${escapeHtml(item.severity)}</span></td>
+      <td style="min-width:160px;max-width:260px;word-break:break-word;"><code style="white-space:normal;word-break:break-word;font-size:0.75rem;">${escapeHtml(item.original_path)}</code></td>
+      <td class="muted small" style="white-space:nowrap;"><code>${escapeHtml(String(item.sha256 || "").slice(0, 10))}...</code></td>
       <td style="white-space:nowrap;">
-        <div style="display:flex;gap:6px;">
-          <button class="btn btn-outline js-restore-q-btn" data-idx="${idx}" style="padding:4px 8px;font-size:0.75rem;">Restore</button>
-          <button class="btn btn-danger js-delete-q-btn" data-idx="${idx}" style="padding:4px 8px;font-size:0.75rem;">Shred Forever</button>
+        <div style="display:flex;gap:6px;flex-wrap:nowrap;">
+          <button class="btn btn-outline js-restore-q-btn" data-idx="${idx}" style="padding:4px 8px;font-size:0.74rem;">Restore</button>
+          <button class="btn btn-danger js-delete-q-btn" data-idx="${idx}" style="padding:4px 8px;font-size:0.74rem;">Shred</button>
         </div>
       </td>
     </tr>
@@ -1380,15 +1380,24 @@ async function refreshQuarantine() {
 }
 
 window.restoreQuarantine = async function (id) {
-  await invokeBackend("restore_from_quarantine", { id });
-  await refreshQuarantine();
-  await refreshEvents();
+  try {
+    await invokeBackend("restore_from_quarantine", { id });
+    await refreshQuarantine();
+    await refreshEvents();
+  } catch (err) {
+    alert(`Could not restore item: ${err}\n\nIf this item was encrypted with an older ephemeral key, click Shred to remove it cleanly.`);
+    await refreshQuarantine();
+  }
 };
 
 window.deleteQuarantine = async function (id) {
-  await invokeBackend("delete_from_quarantine", { id });
-  await refreshQuarantine();
-  await refreshEvents();
+  try {
+    await invokeBackend("delete_from_quarantine", { id });
+    await refreshQuarantine();
+    await refreshEvents();
+  } catch (err) {
+    alert(`Could not shred item: ${err}`);
+  }
 };
 
 document

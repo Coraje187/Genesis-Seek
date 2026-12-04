@@ -334,7 +334,7 @@ mod linux_daemon {
             let cmd = line.trim().to_ascii_uppercase();
             let resp = match cmd.as_str() {
                 "PING" => format!(
-                    r#"{{"ok":true,"pong":true,"daemon":"genesis-seekd","version":"0.4.5","fanotify_active":{},"peer_pid":{},"peer_uid":{}}}"#,
+                    r#"{{"ok":true,"pong":true,"daemon":"genesis-seekd","version":"0.4.6","fanotify_active":{},"peer_pid":{},"peer_uid":{}}}"#,
                     state.fanotify_active.load(Ordering::Acquire),
                     cred.pid,
                     cred.uid
@@ -346,7 +346,7 @@ mod linux_daemon {
                         .map(|g| g.join(","))
                         .unwrap_or_default();
                     format!(
-                        r#"{{"ok":true,"daemon":"genesis-seekd","version":"0.4.5","privileged":{},"fanotify_active":{},"marked_mounts":"{}","events_allowed":{},"events_blocked":{},"so_peercred":true,"peer_pid":{},"peer_uid":{},"peer_gid":{}}}"#,
+                        r#"{{"ok":true,"daemon":"genesis-seekd","version":"0.4.6","privileged":{},"fanotify_active":{},"marked_mounts":"{}","events_allowed":{},"events_blocked":{},"so_peercred":true,"peer_pid":{},"peer_uid":{},"peer_gid":{}}}"#,
                         is_root,
                         state.fanotify_active.load(Ordering::Acquire),
                         mounts,
@@ -407,7 +407,7 @@ mod linux_daemon {
 
         let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o660));
         eprintln!(
-            "[genesis-seekd] v0.4.5 listening on {} (privileged={}, allowed_uid={}, fanotify={}, so_peercred=enforced)",
+            "[genesis-seekd] v0.4.6 listening on {} (privileged={}, allowed_uid={}, fanotify={}, so_peercred=enforced)",
             sock_path.display(),
             is_root,
             allowed_uid,

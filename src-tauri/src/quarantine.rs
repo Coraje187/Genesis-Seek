@@ -184,7 +184,7 @@ mod win_dpapi {
 
 #[cfg(target_os = "linux")]
 fn linux_keyring_lookup() -> Option<([u8; 32], &'static str)> {
-    // 1. Try Freedesktop Secret Service (secret-tool)
+    // Only use persistent Freedesktop Secret Service (secret-tool); never ephemeral RAM-only keyctl @u
     if let Ok(out) = std::process::Command::new("secret-tool")
         .args(["lookup", "application", "genesis-seek", "key", "gvault-master"])
         .output()
@@ -200,39 +200,12 @@ fn linux_keyring_lookup() -> Option<([u8; 32], &'static str)> {
             }
         }
     }
-    // 2. Try Linux kernel user keyring (keyctl)
-    if let Ok(out) = std::process::Command::new("keyctl")
-        .args(["search", "@u", "user", "genesis-seek-gvault"])
-        .output()
-    {
-        if out.status.success() {
-            let key_id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !key_id.is_empty() {
-                if let Ok(pipe_out) = std::process::Command::new("keyctl")
-                    .args(["pipe", &key_id])
-                    .output()
-                {
-                    if pipe_out.status.success() {
-                        let hex_str = String::from_utf8_lossy(&pipe_out.stdout);
-                        if let Ok(decoded) = hex::decode(hex_str.trim()) {
-                            if decoded.len() == 32 {
-                                let mut arr = [0u8; 32];
-                                arr.copy_from_slice(&decoded);
-                                return Some((arr, "Linux Kernel Keyring (keyctl)"));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
     None
 }
 
 #[cfg(target_os = "linux")]
 fn linux_keyring_store(hex_key: &str) -> Option<&'static str> {
     use std::io::Write;
-    // 1. Try Freedesktop Secret Service (secret-tool)
     if let Ok(mut child) = std::process::Command::new("secret-tool")
         .args([
             "store",
@@ -251,7 +224,12 @@ fn linux_keyring_store(hex_key: &str) -> Option<&'static str> {
             let _ = stdin.write_all(hex_key.as_bytes());
         }
         if child.wait().map(|s| s.success()).unwrap_or(false) {
-            return Some("Linux Secret Service");
+            // Verify persistent round-trip readback before trusting keyring storage
+            if let Some((verified, backend)) = linux_keyring_lookup() {
+                if hex::encode(verified) == hex_key {
+                    return Some(backend);
+                }
+            }
         }
     }
     // Do NOT fall back to volatile Linux kernel keyring (`keyctl @u`), which is wiped on reboot

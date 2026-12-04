@@ -3401,16 +3401,20 @@ pub fn is_excluded_path(path: &Path) -> bool {
         }
     }
 
-    // Anchored checks against our actual quarantine vault & config/data directories
+    // Anchored checks against our actual quarantine vault, staged browser extension, & config/data directories
     let canon_or_orig = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut anchored_roots: Vec<PathBuf> = Vec::new();
     if let Some(data_dir) = dirs::data_local_dir() {
         anchored_roots.push(data_dir.join("GenesisSeek"));
         anchored_roots.push(data_dir.join("genesis-seek"));
+        anchored_roots.push(data_dir.join(".genesis_seek_quarantine"));
     }
     if let Some(cfg_dir) = dirs::config_dir() {
         anchored_roots.push(cfg_dir.join("genesis-seek"));
         anchored_roots.push(cfg_dir.join("GenesisSeek"));
+    }
+    if let Some(dl_dir) = dirs::download_dir() {
+        anchored_roots.push(dl_dir.join("Genesis-Seek-Browser-Guard"));
     }
     if let Some(home) = dirs::home_dir() {
         anchored_roots.push(home.join(".genesis_seek_quarantine"));

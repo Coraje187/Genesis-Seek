@@ -5,6 +5,26 @@
 
 ---
 
+## [v0.4.6 Enterprise] — 2026-12-04
+### Quarantine Key Persistence Fix, Browser Guard Self-Quarantine Prevention & Quarantine UI Polish
+
+#### 🔐 Persistent Linux `.gvault` Key Storage (`src-tauri/src/quarantine.rs`)
+- **Removed Ephemeral Linux `keyctl` (`@u`) Storage:** The Linux kernel user keyring (`@u`) is RAM-only and resets across sessions/reboots, which could cause `.gvault` quarantine items to fail decryption on Restore. Linux now uses persistent Freedesktop Secret Service (`secret-tool`) with a mandatory round-trip readback verification before retiring `vault.key`, falling back safely to owner-only `0600` `vault.key` on disk.
+
+#### 🛡️ Browser Guard Self-Quarantine Loop Fix (`browser-extension/content_guard.js`, `src-tauri/src/scanner.rs`)
+- **Removed Literal CVE Identifiers in `content_guard.js`:** Removed literal `CVE-2026-116928` / `CVE-2026-96951` strings from comments and warning category labels in both Firefox and Chromium extensions so YARA rule `Genesis_Windows_Search_And_Xbox_CVE_2026_116928_112967` never flags Genesis Seek's own extension files.
+- **Explicit Scanner Self-Exclusion:** Excluded `Genesis-Seek-Browser-Guard` and `browser-guard@genesisseek.io.xpi` paths in `scanner::is_excluded_path`.
+
+#### 🖥️ Quarantine UI Layout & Error Reporting (`ui/app.js`)
+- Fixed `Original Path` column wrapping and shortened `Shred Forever` → `Shred` so both **Restore** and **Shred** buttons stay visible without horizontal clipping.
+- Added explicit `try/catch` error alerts to `restoreQuarantine()` and `deleteQuarantine()` so backend errors are never silently swallowed.
+
+#### 🐧 Live `genesis-seekd` `fanotify` Loop & CI Test Gate
+- Wired the live Linux `fanotify` pre-exec event loop (`FAN_OPEN_EXEC_PERM | FAN_CLOSE_WRITE`) with fail-open handling in `genesis-seekd`, plus automatic daemon detection in the desktop UI.
+- Added `.github/workflows/ci.yml` running `cargo test --bins` on every push/PR for Linux & Windows, and an optional Windows Authenticode signing hook in `build-windows.yml`.
+
+---
+
 ## [v0.4.5 Enterprise] — 2026-12-04
 ### IPC Bearer Auth, OS Keyring Vault, Intermittent Ransomware Rollback, `genesis-seekd`, Cosign & AUR `PKGBUILD`
 

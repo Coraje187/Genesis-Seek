@@ -5,7 +5,7 @@
   <img src="ui/assets/logo-emblem-cream.jpg" alt="Genesis Seek Warm Cream Emblem" width="200" />
 </p>
 
-**Genesis Seek (`v0.4.5`)** is a lightweight (~14–34 MB RAM), open-source endpoint and browser security companion built in **Rust + Tauri v2** for **Windows and Linux**, paired with a **Manifest V3 Browser Guard Extension**.
+**Genesis Seek (`v0.4.6`)** is a lightweight (~14–34 MB RAM), open-source endpoint and browser security companion built in **Rust + Tauri v2** for **Windows and Linux**, paired with a **Manifest V3 Browser Guard Extension**.
 
 It is designed for users and developers who want transparent, local-first file & archive inspection, YARA rule matching, MalwareBazaar/URLhaus/PhishStats threat feed syncing, pre-encryption file shadow journaling, and browser phishing/homograph filtering without cloud telemetry.
 
@@ -13,18 +13,18 @@ It is designed for users and developers who want transparent, local-first file &
 
 ---
 
-## 📥 Downloads & Installation (`v0.4.5`)
+## 📥 Downloads & Installation (`v0.4.6`)
 
 ### 🪟 Windows (10 / 11 x64)
-* **NSIS Setup Installer**: [**`Genesis.Seek_0.4.5_x64-setup.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_x64-setup.exe)
-* **MSI Package**: [**`Genesis.Seek_0.4.5_x64_en-US.msi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_x64_en-US.msi)
-* **Standalone Binary**: [**`genesis-seek.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek.exe)
-* **Portable Archive**: [**`genesis-seek-v0.4.5-windows-x86_64.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek-v0.4.5-windows-x86_64.zip)
+* **NSIS Setup Installer**: [**`Genesis.Seek_0.4.6_x64-setup.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_x64-setup.exe)
+* **MSI Package**: [**`Genesis.Seek_0.4.6_x64_en-US.msi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_x64_en-US.msi)
+* **Standalone Binary**: [**`genesis-seek.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek.exe)
+* **Portable Archive**: [**`genesis-seek-v0.4.6-windows-x86_64.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek-v0.4.6-windows-x86_64.zip)
 
 ### 🐧 Linux (Ubuntu, Debian, Arch / CachyOS, Fedora x86_64)
-* **Standalone AppImage**: [**`Genesis-Seek-0.4.5-x86_64.AppImage`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-0.4.5-x86_64.AppImage)
-* **Debian / Ubuntu Package**: [**`Genesis.Seek_0.4.5_amd64.deb`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_amd64.deb)
-* **Portable Tarball**: [**`genesis-seek-v0.4.5-linux-x86_64.tar.gz`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek-v0.4.5-linux-x86_64.tar.gz)
+* **Standalone AppImage**: [**`Genesis-Seek-0.4.6-x86_64.AppImage`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-0.4.6-x86_64.AppImage)
+* **Debian / Ubuntu Package**: [**`Genesis.Seek_0.4.6_amd64.deb`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_amd64.deb)
+* **Portable Tarball**: [**`genesis-seek-v0.4.6-linux-x86_64.tar.gz`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek-v0.4.6-linux-x86_64.tar.gz)
 * **Installer Script (Inspect First, Then Run)**:
   ```bash
   curl -sSLO https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh
@@ -33,7 +33,7 @@ It is designed for users and developers who want transparent, local-first file &
   ```
 
 ### 🔐 Verifying Release Checksums (`SHA256SUMS.txt` + Sigstore Cosign)
-Every GitHub Release publishes [`SHA256SUMS.txt`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/SHA256SUMS.txt) signed keyless with **Sigstore Cosign** (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`). Verify before running:
+Every GitHub Release publishes [`SHA256SUMS.txt`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/SHA256SUMS.txt) signed keyless with **Sigstore Cosign** (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`). Verify before running:
 ```bash
 # Verify cryptographic signature with Sigstore Cosign
 cosign verify-blob \
@@ -58,8 +58,8 @@ Get-FileHash .\genesis-seek.exe -Algorithm SHA256
 | Browser | Package / Link | Installation |
 | :--- | :--- | :--- |
 | **Mozilla Firefox (Official Store)** | [**Mozilla Add-ons (AMO)**](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/) | 1-Click signed installation and automatic updates. |
-| **Mozilla Firefox (`.xpi` / Source)** | [**`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.xpi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.xpi) | Load via `about:debugging#/runtime/this-firefox` (or direct `.xpi` install on Firefox Developer/Nightly/ESR). |
-| **Chrome, Edge & Brave** | [**`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.5.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.5.zip) | Extract zip, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **"Load unpacked"**. |
+| **Mozilla Firefox (`.xpi` / Source)** | [**`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.xpi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.xpi) | Load via `about:debugging#/runtime/this-firefox` (or direct `.xpi` install on Firefox Developer/Nightly/ESR). |
+| **Chrome, Edge & Brave** | [**`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.6.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.6.zip) | Extract zip, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **"Load unpacked"**. |
 
 ---
 
@@ -82,7 +82,7 @@ Get-FileHash .\genesis-seek.exe -Algorithm SHA256
    - **Opt-In OS DNS Sinkhole & Socket Inspector**: Optional block-scoped `0.0.0.0` hosts sinkhole and live IPv4/IPv6 TCP socket monitoring.
 
 4. **OS-Bound ChaCha20-Poly1305 Quarantine Vault ([`src-tauri/src/quarantine.rs`](src-tauri/src/quarantine.rs))**
-   - Encrypts isolated files into `.gvault` containers using a 256-bit ChaCha20-Poly1305 master key protected by **Windows DPAPI (`CryptProtectData`)** or **Linux Secret Service / Kernel Keyring (`keyctl`)** (with `0600` disk fallback reporting), strips execution permissions, blocks quarantining root-anchored OS binaries (`C:\Windows\System32`, `/usr/bin`), and supports 1-click **Restore + Allowlist**.
+   - Encrypts isolated files into `.gvault` containers using a 256-bit ChaCha20-Poly1305 master key protected by **Windows DPAPI (`CryptProtectData`)** or **Linux Secret Service (`secret-tool`)** (with verified round-trip persistence and `0600` disk fallback reporting), strips execution permissions, blocks quarantining root-anchored OS binaries (`C:\Windows\System32`, `/usr/bin`), and supports 1-click **Restore + Allowlist**.
 
 ---
 

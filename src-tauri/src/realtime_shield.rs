@@ -1736,8 +1736,8 @@ fn handle_bridge_connection(
         let status_payload = serde_json::json!({
             "service": "Genesis Seek Browser, Mail & Stream Gateway Bridge",
             "status": "active",
-            "version": "v0.4.5 Enterprise",
-            "app_version": "0.4.5",
+            "version": "v0.4.6 Enterprise",
+            "app_version": "0.4.6",
             "extension_version": "0.4.4",
             "latest_extension_version": "0.4.4",
             "mail_gateway": "active",

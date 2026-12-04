@@ -69,41 +69,39 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.5' }}
+          tag_name: ${{ github.ref_name || 'v0.4.6' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            ## 🛡️ Genesis Seek Enterprise v0.4.5 — IPC Bearer Auth, OS Keyring Vault, Intermittent Ransomware Rollback, `genesis-seekd` & Cosign Supply-Chain Trust
+            ## 🛡️ Genesis Seek Enterprise v0.4.6 — Quarantine Vault Key Persistence Fix, Self-Quarantine Prevention & Live `genesis-seekd` `fanotify`
 
-            ### 🚀 What's New in v0.4.5:
-            * **Local IPC Authentication & OS-Bound `.gvault` Key Protection (`realtime_shield.rs`, `quarantine.rs`)**:
-              - Replaced static gateway header auth on `/gateway/*` & `/audit` with a **per-boot 256-bit random bearer token** written `0600` to `/run/user/$UID/genesis-seek.token` (Linux) or `%LOCALAPPDATA%\genesis-seek\gateway.token` (Windows), with mandatory loopback `Host:` DNS-rebinding validation.
-              - Bound the 256-bit ChaCha20-Poly1305 `.gvault` master key to **Windows DPAPI (`CryptProtectData`)** and **Linux Secret Service / Kernel Keyring (`keyctl`)** with automatic legacy key migration and `0600` fallback reporting.
-            * **Ransomware Shadow-Journal Evasion Hardening (`realtime_shield.rs`)**:
-              - Added **magic-byte header corruption detection** (`.pdf`, `.docx`/`.xlsx`/`.pptx`/`.odt`, `.sqlite`/`.db`, `.png`, `.jpg`, `.kdbx`, `.rtf`) to catch **LockBit 3.0 / Akira intermittent encryption** immediately even when whole-file entropy stays below 7.20.
-              - Partitioned the 64 MB shadow journal into a **48 MB protected user-document pool** and a **16 MB volatile `Downloads`/`Temp` pool** so volatile dummy-file floods can never evict real user documents.
-            * **Privilege Separation, Supply-Chain Trust & YARA Transparency**:
-              - Added headless **`genesis-seekd`** Linux daemon (`src-tauri/src/bin/genesis_seekd.rs` + `packaging/genesis-seekd.service`) using a root-owned Unix socket with `SO_PEERCRED` verification.
-              - Added keyless **Sigstore Cosign** signing of `SHA256SUMS.txt` (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`) and an Arch / CachyOS **AUR `PKGBUILD`** (`packaging/aur/PKGBUILD`).
-              - Added non-silent YARA syntax diagnostics for external community `.yar` rulesets (`scanner.rs`).
+            ### 🚀 What's New in v0.4.6:
+            * **Persistent Linux `.gvault` Vault Key (`quarantine.rs`)**:
+              - Removed ephemeral RAM-only Linux `keyctl` (`@u`) storage so quarantined `.gvault` files always remain decryptable and restorable across sessions/reboots. Uses persistent Freedesktop Secret Service (`secret-tool`) with round-trip readback verification, falling back safely to `0600` `vault.key` on disk.
+            * **Browser Guard Self-Quarantine Prevention (`content_guard.js`, `scanner.rs`)**:
+              - Removed literal CVE strings from `content_guard.js` comments/labels and added explicit `Genesis-Seek-Browser-Guard` exclusion in `scanner::is_excluded_path` so Genesis Seek never quarantines its own staged browser extension files.
+            * **Quarantine UI Polish (`ui/app.js`)**:
+              - Fixed `Original Path` wrapping, kept **Restore** and **Shred** buttons visible without clipping, and added clear error alerts if a restore or shred fails.
+            * **Live `genesis-seekd` `fanotify` Loop & CI Gate**:
+              - Wired live Linux `fanotify` pre-exec interception (`FAN_OPEN_EXEC_PERM | FAN_CLOSE_WRITE`) into `genesis-seekd` with automatic GUI detection, plus GitHub Actions CI (`ci.yml`) and optional Windows Authenticode signing.
 
-            ### 🌐 Browser Guard Extensions (`v0.4.4`, compatible with Desktop `v0.4.5`):
+            ### 🌐 Browser Guard Extensions (`v0.4.4`, compatible with Desktop `v0.4.6`):
             * **Google Chrome, Microsoft Edge & Brave:**
-              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.5.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.5.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
+              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.6.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.6.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
             * **Mozilla Firefox:**
-              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
-              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.5.zip).
+              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
+              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.zip).
 
             ### 🪟 Windows Desktop Application:
-            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek.exe)
-            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.5_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_x64-setup.exe)
-            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.5_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_x64_en-US.msi)
-            * **Complete Portable Archive:** [`genesis-seek-v0.4.5-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek-v0.4.5-windows-x86_64.zip)
+            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek.exe)
+            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.6_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_x64-setup.exe)
+            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.6_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_x64_en-US.msi)
+            * **Complete Portable Archive:** [`genesis-seek-v0.4.6-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek-v0.4.6-windows-x86_64.zip)
 
             ### 🐧 Linux Desktop Application:
-            * **Standalone AppImage:** [`Genesis-Seek-0.4.5-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis-Seek-0.4.5-x86_64.AppImage)
-            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.5_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/Genesis.Seek_0.4.5_amd64.deb)
-            * **Portable Tarball (includes `genesis-seek` + `genesis-seekd`):** [`genesis-seek-v0.4.5-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.5/genesis-seek-v0.4.5-linux-x86_64.tar.gz)
+            * **Standalone AppImage:** [`Genesis-Seek-0.4.6-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-0.4.6-x86_64.AppImage)
+            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.6_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_amd64.deb)
+            * **Portable Tarball (includes `genesis-seek` + `genesis-seekd`):** [`genesis-seek-v0.4.6-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek-v0.4.6-linux-x86_64.tar.gz)
             * **1-Line Terminal Installer:** `curl -sSL https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh | bash`
 
             ---
@@ -161,7 +159,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${{ github.ref_name }}"
-          if [ -z "$VER" ]; then VER="v0.4.5"; fi
+          if [ -z "$VER" ]; then VER="v0.4.6"; fi
           CLEAN_VER="${VER#v}"
           TAR_NAME="genesis-seek-${VER}-linux-x86_64.tar.gz"
           tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek genesis-seekd
@@ -213,7 +211,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.5' }}
+          tag_name: ${{ github.ref_name || 'v0.4.6' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           files: |

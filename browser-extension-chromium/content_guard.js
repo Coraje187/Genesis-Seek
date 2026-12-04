@@ -61,7 +61,7 @@
     }
   });
 
-  // 2. Block dangerous search-ms: and remote file://\\ UNC links (CVE-2026-116928 / CVE-2026-96951)
+  // 2. Block dangerous search-ms: and remote file://\\ UNC protocol links
   document.addEventListener(
     "click",
     (e) => {
@@ -73,7 +73,7 @@
         e.stopPropagation();
         renderWarningBanner({
           domain: window.location.hostname || "local page",
-          category: "Exploit.ProtocolHandler (CVE-2026-116928 / CVE-2026-96951)",
+          category: "Exploit.ProtocolHandler.RemoteSearchOrUNC",
           risk_score: 95,
           reason: "Blocked dangerous search-ms: or remote UNC file:// protocol link.",
         });
