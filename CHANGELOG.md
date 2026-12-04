@@ -5,6 +5,21 @@
 
 ---
 
+## [v0.4.4 Enterprise] — 2026-12-04
+### Toggleable Ad & Tracker Blocker (Browser Guard) + Unified v0.4.4 Desktop & Extension Sync
+
+#### 🚫 New Browser Guard Features (`browser-extension/` & `browser-extension-chromium/`)
+- **Toggleable Ad & Tracker Blocker (Zero New Permissions):**
+  - Added a dedicated Manifest V3 `DeclarativeNetRequest` ruleset (`adblock_rules.json` / `genesis_seek_adblock`) blocking 40 major ad networks, malvertising/popunder providers, and cross-site trackers natively in the browser network stack.
+  - Added a **Master ON/OFF switch** and **Per-Site Pause / Resume** button directly in `popup.html` / `popup.js`, backed by dynamic `allowAllRequests` DNR rules and instant live messaging to open tabs.
+  - Added toggleable **Cosmetic Ad Element Hiding** in `content_guard.js` to collapse empty ad banners and sponsored widgets without page reloads.
+- **Browser-Side Protocol Handler Shield (`content_guard.js`):**
+  - Blocks dangerous `search-ms:` and remote `file://\\` UNC links on webpages (`CVE-2026-116928` / `CVE-2026-96951` defense-in-depth).
+- **Unified `v0.4.4` Sync:**
+  - Synced Desktop App (Windows & Linux), Firefox Browser Guard (`.xpi`), Chromium/Edge Browser Guard (`.zip`), and embedded `extension_installer.rs` manifests to **`v0.4.4`**.
+
+---
+
 ## [v0.4.3 Enterprise] — 2026-12-04
 ### Full 2026 CISA KEV Coverage: Windows Search/Xbox/Shell/Update/ALPC/SharePoint/Browser ASR & Linux OpenSSH/IPsec/ebtables/AF_ALG/kTLS/btest Hardening
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Genesis Seek Browser Guard",
-  "version": "0.3.8",
-  "description": "Real-time phishing, IDN homograph, cryptojacking, and drive-by malware blocker synced with Genesis Seek Endpoint Defense.",
+  "version": "0.4.4",
+  "description": "Real-time phishing, IDN homograph, cryptojacking, drive-by malware & toggleable Ad/Tracker Blocker synced with Genesis Seek Endpoint Defense.",
   "permissions": [
     "tabs",
     "storage",
@@ -32,6 +32,11 @@
         "id": "genesis_seek_blocklist",
         "enabled": true,
         "path": "rules.json"
+      },
+      {
+        "id": "genesis_seek_adblock",
+        "enabled": true,
+        "path": "adblock_rules.json"
       }
     ]
   },

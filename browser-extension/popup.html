@@ -160,6 +160,76 @@
     .safe { background: rgba(16, 185, 129, 0.18); color: var(--ok); }
     .danger { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
     .muted { color: var(--muted); font-size: 0.78rem; margin-top: 6px; line-height: 1.35; }
+    .adblock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .adblock-title {
+      font-weight: 700;
+      font-size: 0.84rem;
+      color: var(--text);
+    }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: var(--border);
+      border-radius: 22px;
+      transition: 0.2s;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 3px;
+      bottom: 3px;
+      background: var(--text);
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .switch input:checked + .slider {
+      background: var(--ok);
+    }
+    .switch input:checked + .slider:before {
+      transform: translateX(18px);
+      background: #fff;
+    }
+    .site-pause-btn {
+      margin-top: 8px;
+      width: 100%;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+    .site-pause-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .site-pause-btn.paused {
+      border-color: var(--warn);
+      color: var(--warn);
+    }
   </style>
 </head>
 <body>
@@ -175,7 +245,7 @@
   <div id="update-banner" class="update-banner">
     <div class="update-row">
       <span class="update-tag">🚀 NEW UPDATE READY</span>
-      <span id="update-ver-label" class="update-ver">v0.4.1</span>
+      <span id="update-ver-label" class="update-ver">v0.4.4</span>
     </div>
     <div id="update-msg" class="update-msg">A new security update for Genesis Seek Browser Guard is available.</div>
     <div class="update-actions">
@@ -189,11 +259,26 @@
     <div id="verdict-badge" class="badge safe">Verified Clean</div>
     <div class="muted" id="verdict-reason">Real-time phishing, homograph & cryptojacking shield enabled.</div>
   </div>
+
+  <div class="card">
+    <div class="adblock-row">
+      <div>
+        <div class="adblock-title">🚫 Ad &amp; Tracker Blocker</div>
+        <div class="muted" id="adblock-status-text" style="margin-top:2px;">Active • Blocking ads &amp; trackers</div>
+      </div>
+      <label class="switch" title="Enable or disable Ad & Tracker Blocker">
+        <input type="checkbox" id="toggle-adblock" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+    <button id="btn-pause-site" class="site-pause-btn" style="display:none;">Pause on this site</button>
+  </div>
+
   <div class="card" style="font-size:0.76rem;color:var(--muted);">
     <div>Desktop Bridge: <strong id="bridge-status" style="color:var(--accent);">Checking...</strong></div>
     <div style="margin-top:4px;">Network Rules: <strong>DeclarativeNetRequest Armed</strong></div>
     <div style="margin-top:4px;display:flex;justify-content:space-between;align-items:center;">
-      <span>Extension Version: <strong style="color:var(--text);">v0.4.1</strong></span>
+      <span>Extension Version: <strong style="color:var(--text);">v0.4.4</strong></span>
       <a id="manual-update-check" href="#" style="color:var(--accent);text-decoration:none;font-weight:600;">Check Update</a>
     </div>
   </div>

@@ -40,14 +40,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.3' }}
+          tag_name: ${{ github.ref_name || 'v0.4.4' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            ## 🛡️ Genesis Seek Enterprise v0.4.3 — Full 2026 CISA KEV Coverage (Windows & Linux)
+            ## 🛡️ Genesis Seek Enterprise v0.4.4 — Toggleable Ad & Tracker Blocker + Unified Desktop & Extension Sync
 
-            ### 🚀 What's New in v0.4.3:
-            * **Windows & Microsoft Ecosystem ASR & Posture (`process_guard.rs`, `system_audit.rs`, `threat_intel_and_net.rs`)**:
+            ### 🚀 What's New in v0.4.4:
+            * **Toggleable Ad & Tracker Blocker in Browser Guard (`browser-extension/` & `browser-extension-chromium/`)**:
+              - Built-in Manifest V3 `DeclarativeNetRequest` Ad & Tracker Blocker (`adblock_rules.json` / `genesis_seek_adblock`) with **zero new browser permissions** — blocks 40 major ad networks, malvertising/popunder providers, and trackers natively.
+              - **Master ON/OFF Switch** and **Per-Site Pause / Resume** button right in the extension popup, plus live cosmetic ad-banner hiding and `search-ms:` / `file://\\` protocol-link blocking in `content_guard.js`.
+              - Desktop App, Firefox `.xpi`, and Chrome/Edge `.zip` are now all unified on **`v0.4.4`**.
+            * **Includes All v0.4.3 Windows & Linux 2026 CISA KEV Defenses (`process_guard.rs`, `system_audit.rs`, `threat_intel_and_net.rs`)**:
               - **`CVE-2026-116928` (Windows Search RCE):** Blocks `SearchIndexer.exe`/`SearchProtocolHost.exe`/`SearchFilterHost.exe` spawning shells/LOLBins, blocks malicious `search-ms:` remote UNC queries, and adds opt-in `WSearch` service audit/hardening.
               - **`CVE-2026-112967` (Xbox Live Networking RCE):** Audits `XboxNetApiSvc` with opt-in 1-click disable (`Start = 4`) and flags WAN Teredo (`:3544`) sockets.
               - **`CVE-2026-96951` (Windows Shell Cmd Injection) & `CVE-2026-81963` (Update Stack Junction LPE):** Blocks chained LOLBin command injection and `mklink`/junction creation targeting `Windows\Temp`/`SoftwareDistribution`, and audits both directories for anomalous NTFS reparse points.
@@ -60,21 +64,21 @@ jobs:
 
             ### 🌐 Browser Guard Extensions:
             * **Google Chrome, Microsoft Edge & Brave:**
-              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.3.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.3.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
+              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.4.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.4.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
             * **Mozilla Firefox:**
-              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
-              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.3.zip).
+              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
+              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.zip).
 
             ### 🪟 Windows Desktop Application:
-            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/genesis-seek.exe)
-            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.3_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis.Seek_0.4.3_x64-setup.exe)
-            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.3_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis.Seek_0.4.3_x64_en-US.msi)
-            * **Complete Portable Archive:** [`genesis-seek-v0.4.3-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/genesis-seek-v0.4.3-windows-x86_64.zip)
+            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/genesis-seek.exe)
+            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.4_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis.Seek_0.4.4_x64-setup.exe)
+            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.4_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis.Seek_0.4.4_x64_en-US.msi)
+            * **Complete Portable Archive:** [`genesis-seek-v0.4.4-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/genesis-seek-v0.4.4-windows-x86_64.zip)
 
             ### 🐧 Linux Desktop Application:
-            * **Standalone AppImage:** [`Genesis-Seek-0.4.3-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis-Seek-0.4.3-x86_64.AppImage)
-            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.3_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/Genesis.Seek_0.4.3_amd64.deb)
-            * **Portable Tarball:** [`genesis-seek-v0.4.3-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.3/genesis-seek-v0.4.3-linux-x86_64.tar.gz)
+            * **Standalone AppImage:** [`Genesis-Seek-0.4.4-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis-Seek-0.4.4-x86_64.AppImage)
+            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.4_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/Genesis.Seek_0.4.4_amd64.deb)
+            * **Portable Tarball:** [`genesis-seek-v0.4.4-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.4/genesis-seek-v0.4.4-linux-x86_64.tar.gz)
             * **1-Line Terminal Installer:** `curl -sSL https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh | bash`
 
             ---
@@ -124,7 +128,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${{ github.ref_name }}"
-          if [ -z "$VER" ]; then VER="v0.4.3"; fi
+          if [ -z "$VER" ]; then VER="v0.4.4"; fi
           CLEAN_VER="${VER#v}"
           TAR_NAME="genesis-seek-${VER}-linux-x86_64.tar.gz"
           tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek
@@ -172,7 +176,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.3' }}
+          tag_name: ${{ github.ref_name || 'v0.4.4' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           files: |

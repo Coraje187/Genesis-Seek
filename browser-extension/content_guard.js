@@ -1,14 +1,88 @@
-// Genesis Seek Browser Guard — Real-Time DOM & Credential Guard
+// Genesis Seek Browser Guard — Real-Time DOM, Adblock & Credential Guard
 
 (function () {
-  // 1. Listen for block warnings from background service worker
+  const COSMETIC_STYLE_ID = "genesis-seek-adblock-cosmetic";
+  const COSMETIC_AD_CSS = [
+    "ins.adsbygoogle,",
+    ".adsbygoogle,",
+    "[id^='google_ads_iframe'],",
+    "[id^='div-gpt-ad-'],",
+    "[data-ad-slot],",
+    "[data-google-query-id],",
+    ".taboola,",
+    "#taboola-below-article-thumbnails,",
+    ".OUTBRAIN,",
+    ".ob-widget,",
+    "iframe[src*='doubleclick.net'],",
+    "iframe[src*='googlesyndication.com'],",
+    "iframe[src*='adnxs.com'],",
+    "iframe[src*='taboola.com'],",
+    "iframe[src*='outbrain.com']",
+    "{ display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; }",
+  ].join("\n");
+
+  function applyCosmeticAdblock(enabled, pausedSites) {
+    const host = (window.location.hostname || "").toLowerCase();
+    const isPaused = Array.isArray(pausedSites) && pausedSites.includes(host);
+    const shouldHide = Boolean(enabled) && !isPaused;
+    const existing = document.getElementById(COSMETIC_STYLE_ID);
+
+    if (shouldHide) {
+      if (!existing) {
+        const style = document.createElement("style");
+        style.id = COSMETIC_STYLE_ID;
+        style.textContent = COSMETIC_AD_CSS;
+        (document.head || document.documentElement).appendChild(style);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
+  }
+
+  // Initialize cosmetic ad hiding from stored settings
+  if (chrome && chrome.storage && chrome.storage.local) {
+    chrome.storage.local
+      .get(["adblock_enabled", "adblock_paused_sites"])
+      .then((data) => {
+        const enabled = typeof data.adblock_enabled === "boolean" ? data.adblock_enabled : true;
+        const pausedSites = Array.isArray(data.adblock_paused_sites) ? data.adblock_paused_sites : [];
+        applyCosmeticAdblock(enabled, pausedSites);
+      })
+      .catch(() => {});
+  }
+
+  // 1. Listen for block warnings & live adblock toggle updates from background worker
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "GENESIS_SEEK_BLOCK_WARNING" && msg.verdict) {
+    if (!msg) return;
+    if (msg.type === "GENESIS_SEEK_BLOCK_WARNING" && msg.verdict) {
       renderWarningBanner(msg.verdict);
+    } else if (msg.type === "GENESIS_SEEK_ADBLOCK_UPDATE") {
+      applyCosmeticAdblock(msg.enabled, msg.pausedSites);
     }
   });
 
-  // 2. Inspect page for insecure password forms submitting over plain HTTP
+  // 2. Block dangerous search-ms: and remote file://\\ UNC links (CVE-2026-116928 / CVE-2026-96951)
+  document.addEventListener(
+    "click",
+    (e) => {
+      const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!link) return;
+      const href = (link.getAttribute("href") || "").trim().toLowerCase();
+      if (href.startsWith("search-ms:") || href.startsWith("file://\\\\") || href.startsWith("file:////")) {
+        e.preventDefault();
+        e.stopPropagation();
+        renderWarningBanner({
+          domain: window.location.hostname || "local page",
+          category: "Exploit.ProtocolHandler (CVE-2026-116928 / CVE-2026-96951)",
+          risk_score: 95,
+          reason: "Blocked dangerous search-ms: or remote UNC file:// protocol link.",
+        });
+      }
+    },
+    true
+  );
+
+  // 3. Inspect page for insecure password forms submitting over plain HTTP
   const forms = document.querySelectorAll("form");
   forms.forEach((form) => {
     const hasPassword = form.querySelector('input[type="password"]');

@@ -33,6 +33,7 @@ const EMBEDDED_POPUP_JS: &str = include_str!("../../browser-extension/popup.js")
 const EMBEDDED_THEME_INIT_JS: &str = include_str!("../../browser-extension/theme-init.js");
 const EMBEDDED_ICON_SVG: &str = include_str!("../../browser-extension/icon.svg");
 const EMBEDDED_RULES_JSON: &str = include_str!("../../browser-extension/rules.json");
+const EMBEDDED_ADBLOCK_RULES_JSON: &str = include_str!("../../browser-extension/adblock_rules.json");
 const EMBEDDED_ICON_16: &[u8] = include_bytes!("../../browser-extension/icons/icon-16.png");
 const EMBEDDED_ICON_32: &[u8] = include_bytes!("../../browser-extension/icons/icon-32.png");
 const EMBEDDED_ICON_48: &[u8] = include_bytes!("../../browser-extension/icons/icon-48.png");
@@ -41,8 +42,8 @@ const EMBEDDED_ICON_128: &[u8] = include_bytes!("../../browser-extension/icons/i
 const FIREFOX_MANIFEST_JSON: &str = r#"{
   "manifest_version": 3,
   "name": "Genesis Seek Browser Guard",
-  "version": "0.4.0",
-  "description": "Real-time phishing, IDN homograph, cryptojacking, and drive-by malware blocker synced with Genesis Seek Endpoint Defense.",
+  "version": "0.4.4",
+  "description": "Real-time phishing, IDN homograph, cryptojacking, drive-by malware & toggleable Ad/Tracker Blocker synced with Genesis Seek Endpoint Defense.",
   "permissions": [
     "tabs",
     "storage",
@@ -74,6 +75,11 @@ const FIREFOX_MANIFEST_JSON: &str = r#"{
         "id": "genesis_seek_blocklist",
         "enabled": true,
         "path": "rules.json"
+      },
+      {
+        "id": "genesis_seek_adblock",
+        "enabled": true,
+        "path": "adblock_rules.json"
       }
     ]
   },
@@ -97,8 +103,8 @@ const FIREFOX_MANIFEST_JSON: &str = r#"{
 const CHROMIUM_MANIFEST_JSON: &str = r#"{
   "manifest_version": 3,
   "name": "Genesis Seek Browser Guard",
-  "version": "0.4.0",
-  "description": "Real-time phishing, IDN homograph, cryptojacking, and drive-by malware blocker synced with Genesis Seek Endpoint Defense.",
+  "version": "0.4.4",
+  "description": "Real-time phishing, IDN homograph, cryptojacking, drive-by malware & toggleable Ad/Tracker Blocker synced with Genesis Seek Endpoint Defense.",
   "permissions": [
     "tabs",
     "storage",
@@ -124,6 +130,11 @@ const CHROMIUM_MANIFEST_JSON: &str = r#"{
         "id": "genesis_seek_blocklist",
         "enabled": true,
         "path": "rules.json"
+      },
+      {
+        "id": "genesis_seek_adblock",
+        "enabled": true,
+        "path": "adblock_rules.json"
       }
     ]
   },
@@ -197,7 +208,7 @@ pub fn build_valid_firefox_xpi_bytes() -> Result<Vec<u8>, String> {
     use flate2::{write::DeflateEncoder, Compression, Crc};
 
     let rules_bytes = current_rules_json_bytes();
-    let entries: [(&str, &[u8]); 12] = [
+    let entries: [(&str, &[u8]); 13] = [
         ("manifest.json", FIREFOX_MANIFEST_JSON.as_bytes()),
         ("background.js", EMBEDDED_BG_JS.as_bytes()),
         ("content_guard.js", EMBEDDED_CONTENT_JS.as_bytes()),
@@ -206,6 +217,7 @@ pub fn build_valid_firefox_xpi_bytes() -> Result<Vec<u8>, String> {
         ("theme-init.js", EMBEDDED_THEME_INIT_JS.as_bytes()),
         ("icon.svg", EMBEDDED_ICON_SVG.as_bytes()),
         ("rules.json", &rules_bytes),
+        ("adblock_rules.json", EMBEDDED_ADBLOCK_RULES_JSON.as_bytes()),
         ("icons/icon-16.png", EMBEDDED_ICON_16),
         ("icons/icon-32.png", EMBEDDED_ICON_32),
         ("icons/icon-48.png", EMBEDDED_ICON_48),
@@ -296,6 +308,7 @@ fn materialize_embedded_extension(target_dir: &Path, is_firefox: bool) {
     let _ = fs::write(target_dir.join("theme-init.js"), EMBEDDED_THEME_INIT_JS);
     let _ = fs::write(target_dir.join("icon.svg"), EMBEDDED_ICON_SVG);
     let _ = fs::write(target_dir.join("rules.json"), &rules_bytes);
+    let _ = fs::write(target_dir.join("adblock_rules.json"), EMBEDDED_ADBLOCK_RULES_JSON);
     let _ = fs::write(icons_dir.join("icon-16.png"), EMBEDDED_ICON_16);
     let _ = fs::write(icons_dir.join("icon-32.png"), EMBEDDED_ICON_32);
     let _ = fs::write(icons_dir.join("icon-48.png"), EMBEDDED_ICON_48);
@@ -304,7 +317,7 @@ fn materialize_embedded_extension(target_dir: &Path, is_firefox: bool) {
     if is_firefox {
         if let Ok(xpi_bytes) = build_valid_firefox_xpi_bytes() {
             let _ = fs::write(
-                target_dir.join("Genesis-Seek-Browser-Guard-for-Firefox-v0.4.0.xpi"),
+                target_dir.join("Genesis-Seek-Browser-Guard-for-Firefox-v0.4.4.xpi"),
                 &xpi_bytes,
             );
             let _ = fs::write(target_dir.join("browser-guard@genesisseek.io.xpi"), &xpi_bytes);
@@ -1122,7 +1135,7 @@ mod extension_tests {
         let cd_count = le_u16(&xpi, eocd_off + 10) as usize;
         let cd_size = le_u32(&xpi, eocd_off + 12) as usize;
         let cd_off = le_u32(&xpi, eocd_off + 16) as usize;
-        assert_eq!(cd_count, 12, "Expected 12 XPI entries");
+        assert_eq!(cd_count, 13, "Expected 13 XPI entries including adblock_rules.json");
         assert!(cd_off + cd_size <= eocd_off);
 
         let mut names = Vec::new();
@@ -1160,6 +1173,7 @@ mod extension_tests {
         }
 
         assert!(names.contains(&"manifest.json".to_string()));
+        assert!(names.contains(&"adblock_rules.json".to_string()));
         assert!(names.contains(&"icons/icon-16.png".to_string()));
 
         let manifest = manifest_bytes.expect("manifest.json must exist in XPI");
@@ -1169,7 +1183,7 @@ mod extension_tests {
         );
         let parsed: serde_json::Value =
             serde_json::from_slice(&manifest).expect("manifest.json must be valid JSON");
-        assert_eq!(parsed["version"], "0.4.0");
+        assert_eq!(parsed["version"], "0.4.4");
         assert_eq!(
             parsed["browser_specific_settings"]["gecko"]["id"],
             "browser-guard@genesisseek.io"

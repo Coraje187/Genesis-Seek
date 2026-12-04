@@ -34,9 +34,11 @@
   const reasonEl = document.getElementById("verdict-reason");
   const bridgeEl = document.getElementById("bridge-status");
 
+  let currentHost = "";
   if (tab && tab.url) {
     try {
       const u = new URL(tab.url);
+      currentHost = (u.hostname || "").toLowerCase();
       domainEl.textContent = u.hostname || tab.url;
     } catch {
       domainEl.textContent = tab.url;
@@ -51,6 +53,74 @@
       badgeEl.className = `badge ${verdict.safe ? "safe" : "danger"}`;
       reasonEl.textContent = verdict.reason;
     }
+  }
+
+  // Ad & Tracker Blocker controls
+  const adblockToggle = document.getElementById("toggle-adblock");
+  const adblockStatusEl = document.getElementById("adblock-status-text");
+  const pauseSiteBtn = document.getElementById("btn-pause-site");
+
+  function renderAdblockUi(state) {
+    if (!state) return;
+    const enabled = Boolean(state.enabled);
+    const pausedSites = Array.isArray(state.pausedSites) ? state.pausedSites : [];
+    const sitePaused = currentHost && pausedSites.includes(currentHost);
+
+    if (adblockToggle) adblockToggle.checked = enabled;
+
+    if (adblockStatusEl) {
+      if (!enabled) {
+        adblockStatusEl.textContent = "Disabled • Ads & trackers allowed";
+        adblockStatusEl.style.color = "var(--warn)";
+      } else if (sitePaused) {
+        adblockStatusEl.textContent = `Paused on ${currentHost}`;
+        adblockStatusEl.style.color = "var(--warn)";
+      } else {
+        adblockStatusEl.textContent = "Active • Blocking 40 ad/tracker networks + banners";
+        adblockStatusEl.style.color = "var(--ok)";
+      }
+    }
+
+    if (pauseSiteBtn) {
+      if (currentHost && enabled) {
+        pauseSiteBtn.style.display = "block";
+        pauseSiteBtn.textContent = sitePaused
+          ? `Resume Ad Blocker on ${currentHost}`
+          : `Pause Ad Blocker on ${currentHost}`;
+        pauseSiteBtn.className = sitePaused ? "site-pause-btn paused" : "site-pause-btn";
+      } else {
+        pauseSiteBtn.style.display = "none";
+      }
+    }
+  }
+
+  try {
+    chrome.runtime.sendMessage({ action: "GET_ADBLOCK_STATE" }, (res) => {
+      if (res) renderAdblockUi(res);
+    });
+  } catch {}
+
+  if (adblockToggle) {
+    adblockToggle.addEventListener("change", () => {
+      chrome.runtime.sendMessage(
+        { action: "SET_ADBLOCK_ENABLED", enabled: adblockToggle.checked },
+        (res) => {
+          if (res) renderAdblockUi(res);
+        }
+      );
+    });
+  }
+
+  if (pauseSiteBtn) {
+    pauseSiteBtn.addEventListener("click", () => {
+      if (!currentHost) return;
+      chrome.runtime.sendMessage(
+        { action: "TOGGLE_ADBLOCK_SITE", hostname: currentHost },
+        (res) => {
+          if (res) renderAdblockUi(res);
+        }
+      );
+    });
   }
 
   try {

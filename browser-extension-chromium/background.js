@@ -2,7 +2,99 @@
 const DESKTOP_BRIDGE_URL = "http://127.0.0.1:49152/check?url=";
 const DESKTOP_BRIDGE_STATUS = "http://127.0.0.1:49152/status";
 const GITHUB_RELEASE_API = "https://api.github.com/repos/Coraje187/Genesis-Seek/releases/latest";
-const CURRENT_EXTENSION_VERSION = "0.3.8";
+const CURRENT_EXTENSION_VERSION = "0.4.4";
+const ADBLOCK_RULESET_ID = "genesis_seek_adblock";
+const ADBLOCK_ALLOW_RULE_BASE = 20001;
+
+// ============================================================================
+// Toggleable Ad & Tracker Blocker (DeclarativeNetRequest + Per-Site Pause)
+// ============================================================================
+
+async function getAdblockState() {
+  const data = await chrome.storage.local.get(["adblock_enabled", "adblock_paused_sites"]);
+  const enabled = typeof data.adblock_enabled === "boolean" ? data.adblock_enabled : true;
+  const pausedSites = Array.isArray(data.adblock_paused_sites) ? data.adblock_paused_sites : [];
+  return { enabled, pausedSites };
+}
+
+async function applyAdblockState(enabled, pausedSites) {
+  // 1. Toggle the static adblock DNR ruleset on/off
+  if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateEnabledRulesets) {
+    try {
+      await chrome.declarativeNetRequest.updateEnabledRulesets({
+        enableRulesetIds: enabled ? [ADBLOCK_RULESET_ID] : [],
+        disableRulesetIds: enabled ? [] : [ADBLOCK_RULESET_ID],
+      });
+    } catch {}
+  }
+
+  // 2. Sync per-site allowlist dynamic rules (allowAllRequests on paused sites)
+  if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateDynamicRules) {
+    try {
+      const existing = await chrome.declarativeNetRequest.getDynamicRules();
+      const removeRuleIds = existing
+        .filter((r) => r.id >= ADBLOCK_ALLOW_RULE_BASE && r.id < ADBLOCK_ALLOW_RULE_BASE + 500)
+        .map((r) => r.id);
+
+      const addRules = enabled
+        ? pausedSites.slice(0, 200).map((host, idx) => ({
+            id: ADBLOCK_ALLOW_RULE_BASE + idx,
+            priority: 100,
+            action: { type: "allowAllRequests" },
+            condition: {
+              urlFilter: `||${host}^`,
+              resourceTypes: ["main_frame"],
+            },
+          }))
+        : [];
+
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
+    } catch {}
+  }
+
+  // 3. Broadcast live state to open tabs so cosmetic hiding updates immediately
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const t of tabs) {
+      if (t.id) {
+        chrome.tabs
+          .sendMessage(t.id, {
+            type: "GENESIS_SEEK_ADBLOCK_UPDATE",
+            enabled,
+            pausedSites,
+          })
+          .catch(() => {});
+      }
+    }
+  } catch {}
+}
+
+async function setAdblockEnabled(enabled) {
+  const { pausedSites } = await getAdblockState();
+  await chrome.storage.local.set({ adblock_enabled: Boolean(enabled) });
+  await applyAdblockState(Boolean(enabled), pausedSites);
+  return { enabled: Boolean(enabled), pausedSites };
+}
+
+async function toggleAdblockSite(hostname) {
+  const cleanHost = (hostname || "").trim().toLowerCase();
+  const { enabled, pausedSites } = await getAdblockState();
+  if (!cleanHost) return { enabled, pausedSites };
+
+  const exists = pausedSites.includes(cleanHost);
+  const nextPaused = exists
+    ? pausedSites.filter((h) => h !== cleanHost)
+    : [...pausedSites, cleanHost];
+
+  await chrome.storage.local.set({ adblock_paused_sites: nextPaused });
+  await applyAdblockState(enabled, nextPaused);
+  return { enabled, pausedSites: nextPaused };
+}
+
+async function initAdblockState() {
+  const { enabled, pausedSites } = await getAdblockState();
+  await applyAdblockState(enabled, pausedSites);
+}
 
 // 1. Inspect navigation events for phishing, malware, and IDN homographs
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -102,7 +194,7 @@ async function checkForExtensionUpdates() {
     });
     if (resp.ok) {
       const data = await resp.json();
-      const reportedVer = data.version || data.app_version;
+      const reportedVer = data.latest_extension_version || data.extension_version || data.app_version;
       if (reportedVer && compareVersions(reportedVer, CURRENT_EXTENSION_VERSION) > 0) {
         updateAvailable = true;
         latestVer = reportedVer.replace(/^v/, "");
@@ -148,12 +240,14 @@ async function checkForExtensionUpdates() {
   return updateInfo;
 }
 
-// Check for updates on startup and install
+// Initialize adblocker & check for updates on startup and install
 chrome.runtime.onInstalled.addListener(() => {
+  initAdblockState().catch(() => {});
   checkForExtensionUpdates().catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  initAdblockState().catch(() => {});
   checkForExtensionUpdates().catch(() => {});
 });
 
@@ -162,10 +256,23 @@ setInterval(() => {
   checkForExtensionUpdates().catch(() => {});
 }, 60 * 60 * 1000);
 
-// Listen for explicit manual update check requests from popup UI
+// Listen for popup & content-script messages
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.action === "CHECK_FOR_UPDATE") {
+  if (!msg || !msg.action) return;
+  if (msg.action === "CHECK_FOR_UPDATE") {
     checkForExtensionUpdates().then(sendResponse);
-    return true; // asynchronous reply
+    return true;
+  }
+  if (msg.action === "GET_ADBLOCK_STATE") {
+    getAdblockState().then(sendResponse);
+    return true;
+  }
+  if (msg.action === "SET_ADBLOCK_ENABLED") {
+    setAdblockEnabled(msg.enabled).then(sendResponse);
+    return true;
+  }
+  if (msg.action === "TOGGLE_ADBLOCK_SITE") {
+    toggleAdblockSite(msg.hostname).then(sendResponse);
+    return true;
   }
 });
