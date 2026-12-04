@@ -86,20 +86,9 @@ Get-FileHash .\genesis-seek.exe -Algorithm SHA256
 
 ---
 
-## ⚠️ Scope, Architecture & Known Limitations
-
-Genesis Seek is built as a **transparent, defense-in-depth companion**—not a replacement for your operating system's kernel security stack:
-
-1. **User-Mode Architecture on Windows**: On Windows, Genesis Seek operates in user mode using filesystem notifications (`ReadDirectoryChangesW`), process snapshots, and `NtSuspendProcess`. Unlike Microsoft Defender or commercial EDRs with Microsoft-signed Early Launch Anti-Malware (**ELAM**) kernel drivers (`PsSetCreateProcessNotifyRoutineEx` / `ObRegisterCallbacks`), a user-mode process cannot intercept kernel-level rootkits or guaranteed pre-instruction execution of every thread before the OS scheduler runs. **We recommend keeping Microsoft Defender (Windows) or AppArmor/SELinux (Linux) enabled alongside Genesis Seek.**
-2. **Signature Corpus Scope**: Out of the box, Genesis Seek syncs recent active malware hashes and phishing URLs from Abuse.ch MalwareBazaar, URLhaus, and PhishStats (~200k+ indicators) plus bundled YARA rules. For multi-million legacy signature coverage, install **ClamAV (`clamd`)** locally—Genesis Seek will automatically query `clamd` (`127.0.0.1:3310` or `/run/clamav/clamd.ctl`) alongside its own engines.
-3. **Privileged Features Are Opt-In**: Modifying the OS `hosts` file (DNS Sinkhole), applying sysctl/registry kernel hardening, and exposing the local `POST /gateway/*` HTTP endpoints are **disabled by default** and only run when explicitly toggled by the user.
-4. **Consumer Firefox Extension Signing**: Standard consumer Firefox Release requires add-ons to be cryptographically signed by Mozilla AMO ([available here](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)) or loaded via `about:debugging`. Local unsigned `.xpi` auto-provisioning works natively on Firefox Developer Edition, Nightly, ESR, and Linux distributions that allow unsigned profile extensions.
-
----
-
 ## 🧪 Building & Running Automated Tests
 
-All 24 unit and integration test suites (covering EICAR, nested `.zip`/`.tar.gz`, Office macros, PDF `FlateDecode`, MS-SHLLINK `.lnk`, RFC 5322 `.eml` MIME unpacking, ransomware shadow-journal rollback, unbacked PE/ELF memory detection, `.msi`/installer false-positive checks, and malformed-input parser fuzzing) run offline in `< 2 seconds`:
+All 30 unit and integration test suites (covering EICAR, nested `.zip`/`.tar.gz`, Office macros, PDF `FlateDecode`, MS-SHLLINK `.lnk`, RFC 5322 `.eml` MIME unpacking, ransomware shadow-journal rollback + magic-byte intermittent encryption, per-boot IPC token + DNS-rebinding protection, unbacked PE/ELF memory detection, `.msi`/installer false-positive checks, and malformed-input parser fuzzing) run offline in `< 2 seconds`:
 
 ```bash
 cd src-tauri
