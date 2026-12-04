@@ -1449,7 +1449,7 @@ fn handle_bridge_connection(
     } else {
         http_json(
             "200 OK",
-            r#"{"service":"Genesis Seek Browser, Mail & Stream Gateway Bridge","status":"active","version":"v0.4.1 Enterprise","app_version":"0.4.1","extension_version":"0.4.1","latest_extension_version":"0.4.1","mail_gateway":"active","stream_gateway":"active","protection_health":100}"#,
+            r#"{"service":"Genesis Seek Browser, Mail & Stream Gateway Bridge","status":"active","version":"v0.4.2 Enterprise","app_version":"0.4.2","extension_version":"0.4.1","latest_extension_version":"0.4.1","mail_gateway":"active","stream_gateway":"active","protection_health":100}"#,
             true,
         )
     };

@@ -40,44 +40,44 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.1' }}
+          tag_name: ${{ github.ref_name || 'v0.4.2' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           body: |
-            ## 🛡️ Genesis Seek Enterprise v0.4.1 — Mail Gateway, Stream Gateway & Zero-FP Installer Guard
+            ## 🛡️ Genesis Seek Enterprise v0.4.2 — Linux IPv6 Netfilter / NFS2ROOT / CopyFail Posture, Windows AD/LDAP Hardening & Self-Hardening
 
-            ### 🚀 What's New in v0.4.1:
-            * **RFC 5322 Mail Gateway & Multi-Part MIME Unpacker (`scanner.rs`, `realtime_shield.rs`)**:
-              - Inspects `.eml`, `.msg`, `.oft`, and `.mbox` mail spools alongside a live HTTP Mail Gateway API (`POST http://127.0.0.1:49152/gateway/scan-email`).
-              - Parses headers (`From`, `Reply-To`, `Return-Path`, `Authentication-Results`) for display-name brand spoofing, cross-domain `Reply-To` phishing, and `spf=fail` / `dkim=fail` / `dmarc=fail` anomalies.
-              - Recursively decodes `multipart/*` boundaries (`base64` & `quoted-printable`), inspects HTML body links for phishing/UNC/homograph URLs, and routes every attachment (`.zip`, `.tar.gz`, Office macros, PDFs, `.lnk`, executables) through the full 5-layer scanner.
-            * **ICAP-Style Local Stream & Proxy Gateway (`POST /gateway/scan-stream`)**:
-              - Scans raw byte streams in-memory (`127.0.0.1:49152/gateway/scan-stream`) for browser downloads, local proxies, and mail relays before files touch user folders.
-            * **OS Network & DNS Sinkhole Gateway + Outbound WAN SMB Relay Guard (`threat_intel_and_net.rs`)**:
-              - Optional OS-level `/etc/hosts` & `C:\Windows\System32\drivers\etc\hosts` DNS Sinkhole Gateway (`0.0.0.0`) protecting non-browser apps, mail clients, and CLI tools, with 1-click clean rollback.
-              - Detects outbound port `445` (`SMB`) connections to public WAN IP addresses (`Exploit.Net.OutboundWanSmbRelay_CVE_2023_23397`) while allowing normal RFC 1918 LAN file shares.
-            * **Zero False-Positive Installer & MSI Guard (`scanner.rs`, `process_guard.rs`, `realtime_shield.rs`)**:
-              - Eliminates false-positive quarantines on Windows `.msi` packages (OLE2 Compound Documents), official software installers (`Firefox Installer.exe`, 7-Zip SFX `setup-stub.exe` / `7zS...` / `7zO...` temp folders), and in-progress browser downloads (`.crdownload`, `.part`, `.opdownload`).
-            * **Includes All v0.3.8 Enterprise Engines**:
-              - System Watcher pre-encryption shadow journal & automatic ransomware file rollback, live process memory hollowing & reflective DLL scanner, recursive `.zip`/`.tar.gz`/PDF/Office macro unpacker + optional `clamd` bridge, MS-SHLLINK `.lnk` & MotW inspector, and pure-Rust POSIX `.xpi` builder.
+            ### 🚀 What's New in v0.4.2:
+            * **Linux Kernel CVE Exposure & IPv6 Posture (`system_audit.rs`, `kernel_defense.rs`)**:
+              - Audits **`CVE-2026-139281`** (Linux Netfilter `nf_conntrack` IPv6 stateful firewall bypass) with explicit opt-in `sysctl` IPv6 mitigation (`net.ipv6.conf.all.disable_ipv6 = 1`), **`CVE-2026-99362`** ("NFS2ROOT" `nfsd` / TCP `:2049` exposure with upstream LTS kernel patch threshold verification), **`CVE-2026-31431`** ("CopyFail" `algif_aead` LPE surface), and IPv6 ICMP redirect blocking (`net.ipv6.conf.all.accept_redirects = 0`).
+              - Fixed `kernel_defense.rs` skipping `kptr_restrict` and `unprivileged_bpf_disabled` checks when MPTCP is not compiled into the kernel.
+            * **Self-Hardening Security Fixes (`system_audit.rs`)**:
+              - Eliminated predictable `/tmp/genesis-seek-hardening.conf` staging file (CWE-377 symlink/TOCTOU race) during privileged `pkexec` sysctl writes via direct quoted heredoc.
+              - Fixed operator precedence bug in `FIREWALL_ACTIVE` auto-fix detection.
+            * **IPv6 Socket Inspector & Exposed Service Detection (`threat_intel_and_net.rs`)**:
+              - Added Linux `/proc/net/tcp6` IPv6 socket inspection and upgraded `is_private_or_loopback_ip` to full IPv4/IPv6 + IPv4-mapped IPv6 `IpAddr` parsing.
+              - Flags exposed NFS listeners (`:2049`, `CVE-2026-99362`) and unencrypted WAN/exposed LDAP sockets (`:389`, `CVE-2026-119958` / `CVE-2026-70229`).
+            * **Expanded Windows Host & AD Posture (`system_audit.rs`, `kernel_defense.rs`)**:
+              - Added Windows registry audits and 1-click hardening for **LDAP Client Signing** (`CVE-2026-70229` / `CVE-2026-119958`), **SMB Server Signing**, **Vulnerable Driver Blocklist** (`CVE-2024-21338`), **Windows Defender Firewall**, and **Defender Real-Time Protection**.
+            * **2026 CVE YARA Heuristics (`rules/cve_sentinel_heuristics.yar`, `sentinel_profile.json`)**:
+              - Added detection rules for `CVE-2026-139281`, `CVE-2026-99362`, `CVE-2026-31431`, `CVE-2026-119958` / `CVE-2026-70229`, and `CVE-2026-61500` (Rejetto HFS CISA KEV).
 
             ### 🌐 Browser Guard Extensions:
             * **Google Chrome, Microsoft Edge & Brave:**
-              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.1.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.1.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
+              Download [`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.2.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.2.zip) (Unpack and load via `chrome://extensions` or `edge://extensions` -> "Load unpacked").
             * **Mozilla Firefox:**
-              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.1.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.1.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
-              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.1.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.1.zip).
+              Download [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.xpi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.xpi) (or install 1-click from [Mozilla AMO](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/)).
+              Source zip: [`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.2.zip).
 
             ### 🪟 Windows Desktop Application:
-            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/genesis-seek.exe)
-            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.1_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis.Seek_0.4.1_x64-setup.exe)
-            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.1_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis.Seek_0.4.1_x64_en-US.msi)
-            * **Complete Portable Archive:** [`genesis-seek-v0.4.1-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/genesis-seek-v0.4.1-windows-x86_64.zip)
+            * **Standalone Executable:** [`genesis-seek.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/genesis-seek.exe)
+            * **NSIS Setup Installer:** [`Genesis.Seek_0.4.2_x64-setup.exe`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis.Seek_0.4.2_x64-setup.exe)
+            * **MSI Enterprise Package:** [`Genesis.Seek_0.4.2_x64_en-US.msi`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis.Seek_0.4.2_x64_en-US.msi)
+            * **Complete Portable Archive:** [`genesis-seek-v0.4.2-windows-x86_64.zip`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/genesis-seek-v0.4.2-windows-x86_64.zip)
 
             ### 🐧 Linux Desktop Application:
-            * **Standalone AppImage:** [`Genesis-Seek-0.4.1-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis-Seek-0.4.1-x86_64.AppImage)
-            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.1_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/Genesis.Seek_0.4.1_amd64.deb)
-            * **Portable Tarball:** [`genesis-seek-v0.4.1-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.1/genesis-seek-v0.4.1-linux-x86_64.tar.gz)
+            * **Standalone AppImage:** [`Genesis-Seek-0.4.2-x86_64.AppImage`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis-Seek-0.4.2-x86_64.AppImage)
+            * **Debian / Ubuntu Package:** [`Genesis.Seek_0.4.2_amd64.deb`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/Genesis.Seek_0.4.2_amd64.deb)
+            * **Portable Tarball:** [`genesis-seek-v0.4.2-linux-x86_64.tar.gz`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.2/genesis-seek-v0.4.2-linux-x86_64.tar.gz)
             * **1-Line Terminal Installer:** `curl -sSL https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh | bash`
 
             ---
@@ -127,7 +127,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${{ github.ref_name }}"
-          if [ -z "$VER" ]; then VER="v0.4.1"; fi
+          if [ -z "$VER" ]; then VER="v0.4.2"; fi
           CLEAN_VER="${VER#v}"
           TAR_NAME="genesis-seek-${VER}-linux-x86_64.tar.gz"
           tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek
@@ -175,7 +175,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          tag_name: ${{ github.ref_name || 'v0.4.1' }}
+          tag_name: ${{ github.ref_name || 'v0.4.2' }}
           overwrite_files: true
           fail_on_unmatched_files: false
           files: |

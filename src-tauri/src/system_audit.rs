@@ -39,6 +39,49 @@ fn read_sysctl(proc_path: &str) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
+/// Parse a Linux kernel release string (e.g. "6.12.117-1-lts" or "6.6.163+deb12")
+/// into `(major, minor, patch)`.
+pub fn parse_kernel_version(release: &str) -> Option<(u32, u32, u32)> {
+    let base = release.split(['-', '+', ' ']).next()?;
+    let mut parts = base.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// Returns true if the kernel version meets or exceeds known upstream patched LTS/mainline
+/// thresholds for CVE-2026-99362 ("NFS2ROOT").
+pub fn is_linux_kernel_patched_nfs2root(ver: (u32, u32, u32)) -> bool {
+    match (ver.0, ver.1) {
+        (5, 10) => ver.2 >= 275,
+        (5, 15) => ver.2 >= 226,
+        (6, 1) => ver.2 >= 193,
+        (6, 6) => ver.2 >= 163,
+        (6, 12) => ver.2 >= 117,
+        (6, 18) => ver.2 >= 61,
+        (maj, min) if maj > 6 || (maj == 6 && min >= 19) => true,
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn is_tcp_port_listening(port: u16) -> bool {
+    let hex_port = format!(":{:04X}", port);
+    for proc_file in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        if let Ok(content) = fs::read_to_string(proc_file) {
+            for line in content.lines().skip(1) {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                // State "0A" is TCP_LISTEN
+                if parts.len() >= 4 && parts[3] == "0A" && parts[1].ends_with(&hex_port) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn check_sysctl_param(
     findings: &mut Vec<AuditFinding>,
@@ -359,6 +402,123 @@ pub fn run_system_audit() -> SystemAuditReport {
         "Set net.mptcp.enabled = 0",
     );
 
+    check_sysctl_param(
+        &mut findings,
+        "SYSCTL_IPV6_ICMP_REDIRECT",
+        "Network Stack",
+        "Ignore IPv6 ICMP Redirects (MITM Prevention)",
+        "/proc/sys/net/ipv6/conf/all/accept_redirects",
+        &["0"],
+        "0 (Ignored)",
+        "Medium",
+        "Prevents malicious routers or LAN attackers from altering IPv6 routing tables via ICMPv6 redirects.",
+        "Set net.ipv6.conf.all.accept_redirects = 0",
+    );
+
+    // CVE-2026-139281: Linux Netfilter nf_conntrack IPv6 Stateful Firewall Bypass
+    let ipv6_disabled = read_sysctl("/proc/sys/net/ipv6/conf/all/disable_ipv6")
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    let nf_conntrack_loaded = Path::new("/sys/module/nf_conntrack").exists()
+        || Path::new("/proc/net/nf_conntrack").exists();
+    let parsed_kver = parse_kernel_version(&kernel_release);
+
+    if !ipv6_disabled && nf_conntrack_loaded {
+        findings.push(AuditFinding {
+            id: "CVE_2026_139281_IPV6_NETFILTER".into(),
+            category: "Kernel CVE Exposure".into(),
+            title: "IPv6 Netfilter Firewall Bypass Exposure (CVE-2026-139281)".into(),
+            status: "WARN".into(),
+            current_value: format!("IPv6 Active + nf_conntrack Loaded (Kernel {})", kernel_release),
+            expected_value: "Patched Kernel or IPv6 Disabled".into(),
+            severity: "Critical".into(),
+            description: "CVE-2026-139281 (CVSS 9.1): Crafted IPv6 fragment/extension-header chains (>255 bytes) can truncate the u8 offset in nf_conntrack and bypass stateful nftables/iptables rules. Update your Linux kernel to a patched build (netfilter: nf_conntrack: avoid truncating IPv6 nexthdr offset) or disable IPv6 if unused.".into(),
+            can_auto_fix: true,
+            fix_description: "Opt-in mitigation: disable IPv6 via sysctl (net.ipv6.conf.all.disable_ipv6=1) until kernel is patched".into(),
+        });
+    } else {
+        findings.push(AuditFinding {
+            id: "CVE_2026_139281_IPV6_NETFILTER".into(),
+            category: "Kernel CVE Exposure".into(),
+            title: "IPv6 Netfilter Firewall Bypass Exposure (CVE-2026-139281)".into(),
+            status: "PASS".into(),
+            current_value: if ipv6_disabled {
+                "IPv6 Disabled (Mitigated)".into()
+            } else {
+                "nf_conntrack Not Loaded".into()
+            },
+            expected_value: "Patched Kernel or IPv6 Disabled".into(),
+            severity: "Low".into(),
+            description: "IPv6 stateful conntrack bypass surface (CVE-2026-139281) is not active on this host.".into(),
+            can_auto_fix: false,
+            fix_description: "Keep Linux kernel updated.".into(),
+        });
+    }
+
+    // CVE-2026-99362 ("NFS2ROOT"): Linux Kernel nfsd Heap Buffer Overflow (CVSS 9.8)
+    let nfsd_active = Path::new("/sys/module/nfsd").exists()
+        || fs::read_to_string("/proc/mounts")
+            .map(|m| m.contains(" /proc/fs/nfsd "))
+            .unwrap_or(false)
+        || is_tcp_port_listening(2049);
+    let nfs_patched = parsed_kver
+        .map(is_linux_kernel_patched_nfs2root)
+        .unwrap_or(false);
+    if nfsd_active && !nfs_patched {
+        findings.push(AuditFinding {
+            id: "CVE_2026_99362_NFS2ROOT".into(),
+            category: "Kernel CVE Exposure".into(),
+            title: "NFS Server Remote Root Exposure (CVE-2026-99362 / NFS2ROOT)".into(),
+            status: "FAIL".into(),
+            current_value: format!("nfsd / Port 2049 Active on Kernel {}", kernel_release),
+            expected_value: "nfsd Inactive or Kernel Patched (>= 6.12.117 / 6.6.163 / 6.18.61)".into(),
+            severity: "Critical".into(),
+            description: "CVE-2026-99362 (CVSS 9.8): Unauthenticated remote heap buffer overflow in Linux nfsd (NFSv4.1/4.2) allows KASLR bypass and root compromise. Update kernel immediately or stop/firewall TCP port 2049.".into(),
+            can_auto_fix: false,
+            fix_description: "Update Linux kernel and restrict TCP port 2049 to trusted LAN hosts.".into(),
+        });
+    } else {
+        findings.push(AuditFinding {
+            id: "CVE_2026_99362_NFS2ROOT".into(),
+            category: "Kernel CVE Exposure".into(),
+            title: "NFS Server Remote Root Exposure (CVE-2026-99362 / NFS2ROOT)".into(),
+            status: "PASS".into(),
+            current_value: if !nfsd_active {
+                "nfsd Inactive (Port 2049 Closed)".into()
+            } else {
+                format!("Kernel {} Meets Patched Threshold", kernel_release)
+            },
+            expected_value: "nfsd Inactive or Kernel Patched".into(),
+            severity: "Low".into(),
+            description: "Linux NFS server (nfsd) remote root attack surface is inactive or running a patched kernel.".into(),
+            can_auto_fix: false,
+            fix_description: "Keep Linux kernel updated.".into(),
+        });
+    }
+
+    // CVE-2026-31431 ("CopyFail"): Linux AF_ALG algif_aead Local Privilege Escalation
+    let algif_aead_loaded = Path::new("/sys/module/algif_aead").exists();
+    findings.push(AuditFinding {
+        id: "CVE_2026_31431_COPYFAIL_AF_ALG".into(),
+        category: "Kernel CVE Exposure".into(),
+        title: "Linux AF_ALG Crypto LPE Surface (CVE-2026-31431 / CopyFail)".into(),
+        status: if algif_aead_loaded { "WARN".into() } else { "PASS".into() },
+        current_value: if algif_aead_loaded {
+            format!("algif_aead Module Loaded (Kernel {})", kernel_release)
+        } else {
+            "algif_aead Not Loaded".into()
+        },
+        expected_value: "algif_aead Unloaded or Kernel Patched".into(),
+        severity: if algif_aead_loaded { "High".into() } else { "Low".into() },
+        description: if algif_aead_loaded {
+            "CVE-2026-31431 (CopyFail): algif_aead is loaded in kernel memory. On unpatched kernels, local users can corrupt page-cache of readable setuid binaries for root LPE / container escape. Update kernel or blacklist algif_aead if unused.".into()
+        } else {
+            "algif_aead kernel crypto module is not currently loaded.".into()
+        },
+        can_auto_fix: false,
+        fix_description: "Update Linux kernel and optionally blacklist algif_aead in /etc/modprobe.d/.".into(),
+    });
+
     // 3. Mandatory Access Control (AppArmor / SELinux / Landlock LSM)
     let apparmor_on = Path::new("/sys/kernel/security/apparmor/profiles").exists()
         || fs::read_to_string("/sys/module/apparmor/parameters/enabled")
@@ -409,7 +569,7 @@ pub fn run_system_audit() -> SystemAuditReport {
         .map(|s| s.success())
         .unwrap_or(false);
     let fw_active = ufw_active || firewalld_active || nft_active;
-    let can_fix_fw = !fw_active && Path::new("/usr/sbin/ufw").exists() || Path::new("/usr/bin/ufw").exists();
+    let can_fix_fw = !fw_active && (Path::new("/usr/sbin/ufw").exists() || Path::new("/usr/bin/ufw").exists());
 
     findings.push(AuditFinding {
         id: "FIREWALL_ACTIVE".into(),
@@ -572,17 +732,39 @@ pub fn run_system_audit() -> SystemAuditReport {
 }
 
 #[cfg(not(target_os = "linux"))]
+fn query_win_reg_dword(key: &str, value_name: &str) -> Option<u32> {
+    let out = std::process::Command::new("reg")
+        .args(["query", key, "/v", value_name])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in stdout.lines() {
+        if line.contains(value_name) {
+            if let Some(hex_tok) = line.split_whitespace().last() {
+                if let Some(stripped) = hex_tok.strip_prefix("0x") {
+                    return u32::from_str_radix(stripped, 16).ok();
+                }
+                return hex_tok.parse::<u32>().ok();
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn run_system_audit() -> SystemAuditReport {
     let mut findings = Vec::new();
     let os_name = "Windows Workstation".to_string();
     let kernel_release = "Win32 NT".to_string();
 
-    // Check HideFileExt
-    let hide_ext_ok = std::process::Command::new("reg")
-        .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "/v", "HideFileExt"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("0x0"))
-        .unwrap_or(false);
+    // 1. Check HideFileExt (CVE-2024-43468)
+    let hide_ext_ok = query_win_reg_dword(
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+        "HideFileExt",
+    ) == Some(0);
 
     findings.push(AuditFinding {
         id: "WIN_HIDE_FILE_EXT".into(),
@@ -597,12 +779,13 @@ pub fn run_system_audit() -> SystemAuditReport {
         fix_description: "Set HideFileExt = 0 in Windows Explorer registry".into(),
     });
 
-    // Check UAC
-    let uac_ok = std::process::Command::new("reg")
-        .args(["query", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "EnableLUA"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("0x1"))
-        .unwrap_or(true);
+    // 2. Check UAC
+    let uac_ok = query_win_reg_dword(
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+        "EnableLUA",
+    )
+    .unwrap_or(1)
+        == 1;
 
     findings.push(AuditFinding {
         id: "WIN_UAC".into(),
@@ -617,10 +800,112 @@ pub fn run_system_audit() -> SystemAuditReport {
         fix_description: "Enable UAC in Windows Control Panel".into(),
     });
 
+    // 3. Check Vulnerable Driver Blocklist (CVE-2024-21338 BYOVD Defense)
+    let driver_blocklist_ok = query_win_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\CI\Config",
+        "VulnerableDriverBlocklistEnable",
+    ) == Some(1);
+
+    findings.push(AuditFinding {
+        id: "WIN_VULN_DRIVER_BLOCKLIST".into(),
+        category: "Windows Kernel Policy".into(),
+        title: "Microsoft Vulnerable Driver Blocklist (BYOVD / CVE-2024-21338)".into(),
+        status: if driver_blocklist_ok { "PASS".into() } else { "WARN".into() },
+        current_value: if driver_blocklist_ok { "Enabled (1)".into() } else { "Not Explicitly Enforced".into() },
+        expected_value: "Enabled (VulnerableDriverBlocklistEnable = 1)".into(),
+        severity: if driver_blocklist_ok { "Low".into() } else { "High".into() },
+        description: "Blocks known vulnerable signed kernel drivers from being loaded in BYOVD EDR-blinding attacks.".into(),
+        can_auto_fix: !driver_blocklist_ok,
+        fix_description: "Enable VulnerableDriverBlocklistEnable = 1 (requires Administrator)".into(),
+    });
+
+    // 4. Check LDAP Client Signing Integrity (CVE-2026-70229 / CVE-2026-119958 NTLM Relay & LDAP Defense)
+    let ldap_client_val = query_win_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\LDAP",
+        "LDAPClientIntegrity",
+    )
+    .unwrap_or(1);
+    let ldap_signing_ok = ldap_client_val >= 1;
+
+    findings.push(AuditFinding {
+        id: "WIN_LDAP_SIGNING".into(),
+        category: "Windows Network & AD".into(),
+        title: "Windows LDAP Signing Enforcement (CVE-2026-70229 / CVE-2026-119958)".into(),
+        status: if ldap_signing_ok { "PASS".into() } else { "WARN".into() },
+        current_value: format!("LDAPClientIntegrity = {}", ldap_client_val),
+        expected_value: "Negotiate/Require Signing (>= 1)".into(),
+        severity: if ldap_signing_ok { "Low".into() } else { "Critical".into() },
+        description: "Enforces LDAP signing to mitigate NTLM relay and Active Directory LDAP signing bypasses (CVE-2026-70229). Keep Windows updated for CVE-2026-119958 LDAP RCE.".into(),
+        can_auto_fix: !ldap_signing_ok,
+        fix_description: "Set LDAPClientIntegrity = 2 (Require Signing) in HKLM\\SYSTEM\\CurrentControlSet\\Services\\LDAP".into(),
+    });
+
+    // 5. Check SMB Server Signing (NTLM Relay & Lateral Movement Mitigation)
+    let smb_signing_ok = query_win_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "RequireSecuritySignature",
+    ) == Some(1);
+
+    findings.push(AuditFinding {
+        id: "WIN_SMB_SIGNING".into(),
+        category: "Windows Network & AD".into(),
+        title: "SMB Server Packet Signing Required (NTLM Relay Mitigation)".into(),
+        status: if smb_signing_ok { "PASS".into() } else { "WARN".into() },
+        current_value: if smb_signing_ok { "Required (1)".into() } else { "Not Required (0)".into() },
+        expected_value: "Required (RequireSecuritySignature = 1)".into(),
+        severity: if smb_signing_ok { "Low".into() } else { "High".into() },
+        description: "Prevents NTLM relay and SMB man-in-the-middle tampering on LAN/AD networks.".into(),
+        can_auto_fix: !smb_signing_ok,
+        fix_description: "Set RequireSecuritySignature = 1 under LanmanServer\\Parameters (requires Administrator)".into(),
+    });
+
+    // 6. Check Windows Firewall Active (Standard/Public Profile)
+    let fw_ok = query_win_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile",
+        "EnableFirewall",
+    )
+    .unwrap_or(1)
+        == 1;
+
+    findings.push(AuditFinding {
+        id: "WIN_FIREWALL_ENABLED".into(),
+        category: "Windows Network & AD".into(),
+        title: "Windows Defender Firewall Active".into(),
+        status: if fw_ok { "PASS".into() } else { "FAIL".into() },
+        current_value: if fw_ok { "Enabled".into() } else { "Disabled!".into() },
+        expected_value: "Enabled (1)".into(),
+        severity: if fw_ok { "Low".into() } else { "Critical".into() },
+        description: "Blocks unsolicited inbound connections to Windows Search, LDAP, SMB, and Xbox Live networking services.".into(),
+        can_auto_fix: false,
+        fix_description: "Re-enable Windows Defender Firewall in Windows Security settings.".into(),
+    });
+
+    // 7. Check Microsoft Defender Real-Time Protection
+    let rtp_disabled = query_win_reg_dword(
+        r"HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection",
+        "DisableRealtimeMonitoring",
+    ) == Some(1);
+
+    findings.push(AuditFinding {
+        id: "WIN_DEFENDER_RTP".into(),
+        category: "Windows Host Policy".into(),
+        title: "Microsoft Defender Real-Time Protection Active".into(),
+        status: if !rtp_disabled { "PASS".into() } else { "WARN".into() },
+        current_value: if !rtp_disabled { "Active".into() } else { "Disabled via Policy".into() },
+        expected_value: "Active (DisableRealtimeMonitoring != 1)".into(),
+        severity: if !rtp_disabled { "Low".into() } else { "Critical".into() },
+        description: "Genesis Seek is a user-mode companion; keeping Microsoft Defender kernel ELAM protection active provides defense-in-depth.".into(),
+        can_auto_fix: false,
+        fix_description: "Re-enable Real-Time Protection in Windows Security.".into(),
+    });
+
     let total_checks = findings.len();
     let passed_checks = findings.iter().filter(|f| f.status == "PASS").count();
     let warnings_count = findings.iter().filter(|f| f.status == "WARN").count();
-    let critical_count = findings.iter().filter(|f| f.status != "PASS" && f.severity == "Critical").count();
+    let critical_count = findings
+        .iter()
+        .filter(|f| f.status != "PASS" && (f.severity == "Critical" || f.severity == "High"))
+        .count();
     let hardening_score = if total_checks == 0 {
         100
     } else {
@@ -651,6 +936,7 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
         let mut shell_cmds = Vec::new();
 
         let wants = |id: &str| apply_all || fix_ids.iter().any(|x| x == id);
+        let explicitly_wants = |id: &str| fix_ids.iter().any(|x| x == id);
 
         if wants("SYSCTL_ASLR") {
             sysctl_lines.push("kernel.randomize_va_space = 2");
@@ -681,6 +967,12 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
             sysctl_lines.push("net.ipv4.conf.all.accept_redirects = 0");
             sysctl_lines.push("net.ipv4.conf.default.accept_redirects = 0");
         }
+        if wants("SYSCTL_IPV6_ICMP_REDIRECT")
+            && Path::new("/proc/sys/net/ipv6/conf/all/accept_redirects").exists()
+        {
+            sysctl_lines.push("net.ipv6.conf.all.accept_redirects = 0");
+            sysctl_lines.push("net.ipv6.conf.default.accept_redirects = 0");
+        }
         if wants("SYSCTL_SEND_REDIRECTS") {
             sysctl_lines.push("net.ipv4.conf.all.send_redirects = 0");
             sysctl_lines.push("net.ipv4.conf.default.send_redirects = 0");
@@ -688,18 +980,27 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
         if wants("SYSCTL_MPTCP") && Path::new("/proc/sys/net/mptcp/enabled").exists() {
             sysctl_lines.push("net.mptcp.enabled = 0");
         }
+        // Only disable IPv6 when the user explicitly targets CVE_2026_139281_IPV6_NETFILTER
+        // so "Harden All" never unexpectedly breaks IPv6-only networks.
+        if explicitly_wants("CVE_2026_139281_IPV6_NETFILTER")
+            && Path::new("/proc/sys/net/ipv6/conf/all/disable_ipv6").exists()
+        {
+            sysctl_lines.push("net.ipv6.conf.all.disable_ipv6 = 1");
+            sysctl_lines.push("net.ipv6.conf.default.disable_ipv6 = 1");
+        }
 
         if !sysctl_lines.is_empty() {
+            // Write directly inside the privileged command via a quoted heredoc — avoids
+            // predictable /tmp symlink/TOCTOU races (CWE-377).
+            let conf_path = "/etc/sysctl.d/99-genesis-seek-hardening.conf";
             let content = format!(
-                "# Genesis Seek 1-Click Lynis-Grade System Hardening\n{}\n",
+                "# Genesis Seek 1-Click Lynis-Grade System Hardening\n{}",
                 sysctl_lines.join("\n")
             );
-            let conf_path = "/etc/sysctl.d/99-genesis-seek-hardening.conf";
-            let tmp_conf = "/tmp/genesis-seek-hardening.conf";
-            let _ = fs::write(tmp_conf, &content);
             shell_cmds.push(format!(
-                "cp {} {} && chmod 644 {} && sysctl -p {}",
-                tmp_conf, conf_path, conf_path, conf_path
+                "cat <<'GENESIS_SYSCTL_EOF' > {conf}\n{body}\nGENESIS_SYSCTL_EOF\nchmod 644 {conf} && sysctl -p {conf}",
+                conf = conf_path,
+                body = content
             ));
         }
 
@@ -754,9 +1055,26 @@ pub fn apply_auto_hardening(fix_ids: Vec<String>) -> Result<SystemAuditReport, S
 
     #[cfg(target_os = "windows")]
     {
-        if apply_all || fix_ids.iter().any(|x| x == "WIN_HIDE_FILE_EXT") {
+        let wants = |id: &str| apply_all || fix_ids.iter().any(|x| x == id);
+
+        if wants("WIN_HIDE_FILE_EXT") {
             let _ = std::process::Command::new("reg")
                 .args(["add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "/v", "HideFileExt", "/t", "REG_DWORD", "/d", "0", "/f"])
+                .output();
+        }
+        if wants("WIN_VULN_DRIVER_BLOCKLIST") {
+            let _ = std::process::Command::new("reg")
+                .args(["add", r"HKLM\SYSTEM\CurrentControlSet\Control\CI\Config", "/v", "VulnerableDriverBlocklistEnable", "/t", "REG_DWORD", "/d", "1", "/f"])
+                .output();
+        }
+        if wants("WIN_LDAP_SIGNING") {
+            let _ = std::process::Command::new("reg")
+                .args(["add", r"HKLM\SYSTEM\CurrentControlSet\Services\LDAP", "/v", "LDAPClientIntegrity", "/t", "REG_DWORD", "/d", "2", "/f"])
+                .output();
+        }
+        if wants("WIN_SMB_SIGNING") {
+            let _ = std::process::Command::new("reg")
+                .args(["add", r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters", "/v", "RequireSecuritySignature", "/t", "REG_DWORD", "/d", "1", "/f"])
                 .output();
         }
         Ok(run_system_audit())
@@ -773,5 +1091,21 @@ mod tests {
         assert!(report.total_checks > 0);
         assert!(report.hardening_score <= 100);
         assert_eq!(report.total_checks, report.findings.len());
+    }
+
+    #[test]
+    fn kernel_version_parser_and_nfs2root_thresholds_work() {
+        assert_eq!(parse_kernel_version("6.12.117-1-lts"), Some((6, 12, 117)));
+        assert_eq!(parse_kernel_version("6.6.162+deb12-amd64"), Some((6, 6, 162)));
+        assert_eq!(parse_kernel_version("6.19.0-rc1"), Some((6, 19, 0)));
+        assert_eq!(parse_kernel_version("invalid"), None);
+
+        assert!(!is_linux_kernel_patched_nfs2root((6, 12, 116)));
+        assert!(is_linux_kernel_patched_nfs2root((6, 12, 117)));
+        assert!(!is_linux_kernel_patched_nfs2root((6, 6, 162)));
+        assert!(is_linux_kernel_patched_nfs2root((6, 6, 163)));
+        assert!(!is_linux_kernel_patched_nfs2root((6, 18, 60)));
+        assert!(is_linux_kernel_patched_nfs2root((6, 18, 61)));
+        assert!(is_linux_kernel_patched_nfs2root((6, 19, 0)));
     }
 }

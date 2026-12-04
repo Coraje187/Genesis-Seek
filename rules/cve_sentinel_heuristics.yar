@@ -136,3 +136,63 @@ rule Genesis_Outlook_UnsafeAction_NTLM_Spoof_CVE_2023_23397 {
     condition:
         any of them
 }
+
+rule Genesis_Linux_IPv6_Netfilter_Bypass_CVE_2026_139281 {
+    meta:
+        cve = "CVE-2026-139281"
+        category = "Exploit.FirewallBypass.IPv6"
+        severity = "Critical"
+        description = "Detects crafted IPv6 extension-header / fragment chain exploit scripts targeting Linux Netfilter nf_conntrack u8 offset truncation"
+    strings:
+        $re = /(IPv6ExtHdrFragment.{0,600}(IPv6ExtHdrDestOpt|IPv6ExtHdrHopByHop|IPv6ExtHdrRouting)|(IPv6ExtHdrDestOpt|IPv6ExtHdrHopByHop).{0,600}IPv6ExtHdrFragment|find_prev_fhdr.{0,300}nf_conntrack|cve[-_]2026[-_]139281)/is
+    condition:
+        any of them
+}
+
+rule Genesis_Linux_NFS2ROOT_Exploit_CVE_2026_99362 {
+    meta:
+        cve = "CVE-2026-99362"
+        category = "Exploit.RemoteRoot.Kernel"
+        severity = "Critical"
+        description = "Detects Linux nfsd (NFSv4.1/4.2) heap buffer overflow remote root exploit payloads (NFS2ROOT)"
+    strings:
+        $re = /(nfs2root|cve[-_]2026[-_]99362|(NFS4_OP_SEQUENCE|OP_SEQUENCE).{0,600}(nfsd|kaslr|heap_overflow))/is
+    condition:
+        any of them
+}
+
+rule Genesis_Linux_CopyFail_AF_ALG_LPE_CVE_2026_31431 {
+    meta:
+        cve = "CVE-2026-31431"
+        category = "PrivilegeEscalation.Kernel"
+        severity = "Critical"
+        description = "Detects CopyFail Linux AF_ALG algif_aead page-cache corruption LPE / container escape exploits"
+    strings:
+        $re = /(cve[-_]2026[-_]31431|algif_aead.{0,500}(splice|vmsplice|setuid)|AF_ALG.{0,500}aead.{0,500}(splice|vmsplice))/is
+    condition:
+        any of them
+}
+
+rule Genesis_Windows_LDAP_RCE_Relay_CVE_2026_119958 {
+    meta:
+        cve = "CVE-2026-119958"
+        category = "Exploit.RemoteCodeExecution.LDAP"
+        severity = "Critical"
+        description = "Detects Windows LDAP RCE (CVE-2026-119958) and LDAP Signing Bypass (CVE-2026-70229) exploit tooling"
+    strings:
+        $re = /(cve[-_]2026[-_]119958|cve[-_]2026[-_]70229|ntlmrelayx.{0,400}(ldap:\/\/|--remove-mic|--escalate-user))/is
+    condition:
+        any of them
+}
+
+rule Genesis_Rejetto_HFS_Cookie_Forge_CVE_2026_61500 {
+    meta:
+        cve = "CVE-2026-61500"
+        category = "Exploit.RemoteCodeExecution.KEV"
+        severity = "Critical"
+        description = "Detects Rejetto HTTP File Server (HFS) weak PRNG admin session cookie forgery RCE exploit payloads (CISA KEV)"
+    strings:
+        $re = /(cve[-_]2026[-_]61500|(rejetto|hfs).{0,400}(session_cookie|prng|forge_admin))/is
+    condition:
+        any of them
+}

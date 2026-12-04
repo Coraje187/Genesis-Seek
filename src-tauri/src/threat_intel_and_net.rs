@@ -519,8 +519,9 @@ pub fn get_threat_feed_status() -> ThreatFeedStatus {
     }
 }
 
-/// Inspect active TCP sockets (Linux `/proc/net/tcp`, Windows `netstat -ano`) to flag
-/// reverse-shell ports, Stratum mining pools, IRC C2 and Tor proxies.
+/// Inspect active TCP sockets (Linux `/proc/net/tcp` + `/proc/net/tcp6`, Windows `netstat -ano`)
+/// to flag reverse-shell ports, Stratum mining pools, IRC C2, Tor proxies, exposed NFS (`:2049`),
+/// and WAN SMB/LDAP connections.
 pub fn inspect_active_network_connections() -> Vec<NetworkConnectionItem> {
     #[allow(unused_mut)]
     let mut list = Vec::new();
@@ -528,26 +529,43 @@ pub fn inspect_active_network_connections() -> Vec<NetworkConnectionItem> {
     #[cfg(target_os = "linux")]
     {
         if let Ok(content) = fs::read_to_string("/proc/net/tcp") {
-            for line in content.lines().skip(1).take(120) {
+            for line in content.lines().skip(1).take(100) {
                 let parts: Vec<&str> = line.split_whitespace().collect();
                 if parts.len() < 4 {
                     continue;
                 }
                 let (local_ip, local_port) = parse_proc_hex_ip_port(parts[1]);
                 let (remote_ip, remote_port) = parse_proc_hex_ip_port(parts[2]);
-                let state = match parts[3] {
-                    "01" => "ESTABLISHED",
-                    "02" => "SYN_SENT",
-                    "06" => "TIME_WAIT",
-                    "08" => "CLOSE_WAIT",
-                    "0A" => "LISTEN",
-                    _ => "OTHER",
-                };
-                let (risk_level, reason) = evaluate_port_risk(remote_port, &remote_ip);
+                let state = map_linux_tcp_state(parts[3]);
+                let (risk_level, reason) =
+                    evaluate_socket_risk(local_port, &local_ip, remote_port, &remote_ip, state);
                 list.push(NetworkConnectionItem {
                     protocol: "TCPv4".to_string(),
                     local_address: format!("{}:{}", local_ip, local_port),
                     remote_address: format!("{}:{}", remote_ip, remote_port),
+                    remote_port,
+                    state: state.to_string(),
+                    risk_level,
+                    reason,
+                });
+            }
+        }
+
+        if let Ok(content) = fs::read_to_string("/proc/net/tcp6") {
+            for line in content.lines().skip(1).take(100) {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() < 4 {
+                    continue;
+                }
+                let (local_ip, local_port) = parse_proc_hex_ipv6_port(parts[1]);
+                let (remote_ip, remote_port) = parse_proc_hex_ipv6_port(parts[2]);
+                let state = map_linux_tcp_state(parts[3]);
+                let (risk_level, reason) =
+                    evaluate_socket_risk(local_port, &local_ip, remote_port, &remote_ip, state);
+                list.push(NetworkConnectionItem {
+                    protocol: "TCPv6".to_string(),
+                    local_address: format!("[{}]:{}", local_ip, local_port),
+                    remote_address: format!("[{}]:{}", remote_ip, remote_port),
                     remote_port,
                     state: state.to_string(),
                     risk_level,
@@ -572,19 +590,31 @@ pub fn inspect_active_network_connections() -> Vec<NetworkConnectionItem> {
                 if parts.len() < 4 || !parts[0].eq_ignore_ascii_case("TCP") {
                     continue;
                 }
+                let local = parts[1].to_string();
+                let local_port = local
+                    .rsplit(':')
+                    .next()
+                    .and_then(|p| p.parse::<u16>().ok())
+                    .unwrap_or(0);
                 let remote = parts[2].to_string();
                 let remote_port = remote
                     .rsplit(':')
                     .next()
                     .and_then(|p| p.parse::<u16>().ok())
                     .unwrap_or(0);
-                let (risk_level, reason) = evaluate_port_risk(remote_port, &remote);
+                let state = parts[3];
+                let (risk_level, reason) =
+                    evaluate_socket_risk(local_port, &local, remote_port, &remote, state);
                 list.push(NetworkConnectionItem {
-                    protocol: "TCP".to_string(),
-                    local_address: parts[1].to_string(),
+                    protocol: if local.starts_with('[') || remote.starts_with('[') {
+                        "TCPv6".to_string()
+                    } else {
+                        "TCP".to_string()
+                    },
+                    local_address: local,
                     remote_address: remote,
                     remote_port,
-                    state: parts[3].to_string(),
+                    state: state.to_string(),
                     risk_level,
                     reason,
                 });
@@ -605,6 +635,18 @@ pub fn inspect_active_network_connections() -> Vec<NetworkConnectionItem> {
 }
 
 #[cfg(target_os = "linux")]
+fn map_linux_tcp_state(hex_state: &str) -> &'static str {
+    match hex_state {
+        "01" => "ESTABLISHED",
+        "02" => "SYN_SENT",
+        "06" => "TIME_WAIT",
+        "08" => "CLOSE_WAIT",
+        "0A" => "LISTEN",
+        _ => "OTHER",
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn parse_proc_hex_ip_port(hex_addr: &str) -> (String, u16) {
     let mut split = hex_addr.split(':');
     let ip_hex = split.next().unwrap_or("00000000");
@@ -618,37 +660,105 @@ fn parse_proc_hex_ip_port(hex_addr: &str) -> (String, u16) {
     ("0.0.0.0".to_string(), port)
 }
 
-fn is_private_or_loopback_ip(ip_or_addr: &str) -> bool {
-    let ip = ip_or_addr
-        .trim_start_matches('[')
-        .split(']')
-        .next()
-        .unwrap_or(ip_or_addr)
-        .split(':')
-        .next()
-        .unwrap_or(ip_or_addr)
-        .trim();
-    if ip.is_empty()
-        || ip == "0.0.0.0"
-        || ip == "*"
-        || ip == "::"
-        || ip == "::1"
-        || ip.starts_with("127.")
-        || ip.starts_with("10.")
-        || ip.starts_with("192.168.")
-        || ip.starts_with("169.254.")
-        || ip.starts_with("fe80:")
-    {
-        return true;
-    }
-    if let Some(rest) = ip.strip_prefix("172.") {
-        if let Some(second_octet) = rest.split('.').next().and_then(|s| s.parse::<u8>().ok()) {
-            if (16..=31).contains(&second_octet) {
-                return true;
+#[cfg(target_os = "linux")]
+pub(crate) fn parse_proc_hex_ipv6_port(hex_addr: &str) -> (String, u16) {
+    let mut split = hex_addr.split(':');
+    let ip_hex = split.next().unwrap_or("");
+    let port_hex = split.next().unwrap_or("0000");
+    let port = u16::from_str_radix(port_hex, 16).unwrap_or(0);
+    if ip_hex.len() == 32 {
+        // /proc/net/tcp6 stores four 32-bit words in host (little-endian) byte order.
+        let mut octets = [0u8; 16];
+        let mut ok = true;
+        for i in 0..4 {
+            if let Ok(word) = u32::from_str_radix(&ip_hex[i * 8..(i + 1) * 8], 16) {
+                let le = word.to_le_bytes();
+                octets[i * 4..i * 4 + 4].copy_from_slice(&le);
+            } else {
+                ok = false;
+                break;
             }
         }
+        if ok {
+            let addr = std::net::Ipv6Addr::from(octets);
+            return (addr.to_string(), port);
+        }
     }
+    ("::".to_string(), port)
+}
+
+fn is_private_or_loopback_ip(ip_or_addr: &str) -> bool {
+    let trimmed = ip_or_addr.trim();
+    let host = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(trimmed)
+    } else if trimmed.matches(':').count() == 1 {
+        // IPv4:port format
+        trimmed.split(':').next().unwrap_or(trimmed)
+    } else {
+        // Bare IPv4 or bare IPv6
+        trimmed
+    };
+    let host = host.split('%').next().unwrap_or(host).trim();
+
+    if host.is_empty() || host == "*" {
+        return true;
+    }
+
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => {
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    return v4.is_loopback()
+                        || v4.is_private()
+                        || v4.is_link_local()
+                        || v4.is_unspecified();
+                }
+                let seg0 = v6.segments()[0];
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
+                    || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 unique local (ULA)
+            }
+        };
+    }
+
     false
+}
+
+fn evaluate_socket_risk(
+    local_port: u16,
+    local: &str,
+    remote_port: u16,
+    remote: &str,
+    state: &str,
+) -> (String, String) {
+    if state.eq_ignore_ascii_case("LISTEN") || state.eq_ignore_ascii_case("LISTENING") {
+        let local_is_loopback = local.starts_with("127.")
+            || local == "::1"
+            || local.starts_with("[::1]");
+        if local_port == 2049 && !local_is_loopback {
+            return (
+                "Critical".to_string(),
+                "Exposed NFS server listener (Port 2049) — CVE-2026-99362 (NFS2ROOT) remote root risk"
+                    .to_string(),
+            );
+        }
+        if local_port == 389 && !local_is_loopback {
+            return (
+                "Suspicious".to_string(),
+                "Unencrypted LDAP listener (Port 389) — CVE-2026-119958 / CVE-2026-70229 exposure"
+                    .to_string(),
+            );
+        }
+        return ("Safe".to_string(), "Listening socket".to_string());
+    }
+    evaluate_port_risk(remote_port, remote)
 }
 
 fn evaluate_port_risk(port: u16, remote: &str) -> (String, String) {
@@ -660,6 +770,11 @@ fn evaluate_port_risk(port: u16, remote: &str) -> (String, String) {
         445 | 139 if !is_private_or_loopback_ip(remote) => (
             "Critical".to_string(),
             "Outbound WAN SMB connection (Port 445/139) — NTLM credential relay / CVE-2024-43451 risk"
+                .to_string(),
+        ),
+        389 if !is_private_or_loopback_ip(remote) => (
+            "Suspicious".to_string(),
+            "Outbound WAN unencrypted LDAP connection (Port 389) — CVE-2026-119958 / NTLM relay risk"
                 .to_string(),
         ),
         3333 | 14444 | 45700 => (
@@ -676,7 +791,7 @@ fn evaluate_port_risk(port: u16, remote: &str) -> (String, String) {
         ),
         0 => ("Safe".to_string(), "Listening socket".to_string()),
         _ => {
-            if remote.starts_with("127.") || remote.starts_with("[::1]") {
+            if remote.starts_with("127.") || remote.starts_with("[::1]") || remote == "::1" {
                 ("Safe".to_string(), "Localhost connection".to_string())
             } else {
                 ("Safe".to_string(), "Standard outbound socket".to_string())
@@ -1914,6 +2029,37 @@ mod update_tests {
         assert_eq!(wan_smb_risk, "Critical");
         let (lan_smb_risk, _) = evaluate_port_risk(445, "192.168.1.10:445");
         assert_eq!(lan_smb_risk, "Safe");
+    }
+
+    #[test]
+    fn ipv6_socket_parsing_and_nfs_ldap_risk_detection() {
+        // IPv6 private/loopback vs WAN classification (both bracketed and bare)
+        assert!(is_private_or_loopback_ip("::1"));
+        assert!(is_private_or_loopback_ip("[::1]:445"));
+        assert!(is_private_or_loopback_ip("fe80::1234:abcd"));
+        assert!(is_private_or_loopback_ip("fd12:3456:789a::1"));
+        assert!(is_private_or_loopback_ip("::ffff:192.168.1.5"));
+        assert!(!is_private_or_loopback_ip("2001:db8::42"));
+        assert!(!is_private_or_loopback_ip("[2606:4700:4700::1111]:445"));
+        assert!(!is_private_or_loopback_ip("::ffff:198.51.100.20"));
+
+        // WAN IPv6 SMB (445) & LDAP (389) flagged; exposed NFS listener (2049) Critical
+        let (wan_v6_smb, _) = evaluate_port_risk(445, "2606:4700:4700::1111");
+        assert_eq!(wan_v6_smb, "Critical");
+        let (wan_ldap, _) = evaluate_port_risk(389, "198.51.100.77:389");
+        assert_eq!(wan_ldap, "Suspicious");
+        let (nfs_listen, _) = evaluate_socket_risk(2049, "0.0.0.0", 0, "0.0.0.0", "LISTEN");
+        assert_eq!(nfs_listen, "Critical");
+        let (nfs_local, _) = evaluate_socket_risk(2049, "127.0.0.1", 0, "0.0.0.0", "LISTEN");
+        assert_eq!(nfs_local, "Safe");
+
+        #[cfg(target_os = "linux")]
+        {
+            // ::1 on port 2049 (0x0801) in /proc/net/tcp6 little-endian 32-bit word format
+            let (ip, port) = parse_proc_hex_ipv6_port("00000000000000000000000001000000:0801");
+            assert_eq!(ip, "::1");
+            assert_eq!(port, 2049);
+        }
     }
 }
 

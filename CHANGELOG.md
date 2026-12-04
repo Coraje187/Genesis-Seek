@@ -5,6 +5,26 @@
 
 ---
 
+## [v0.4.2 Enterprise] — 2026-12-04
+### Linux IPv6 Netfilter / NFS2ROOT / CopyFail Posture, Windows AD/LDAP Hardening & Self-Hardening Fixes
+
+#### 🛡️ Security & Hardening Improvements
+- **Linux Kernel CVE Exposure & IPv6 Posture (`src-tauri/src/system_audit.rs`, `src-tauri/src/kernel_defense.rs`)**:
+  - Added posture checks for **`CVE-2026-139281`** (Linux Netfilter `nf_conntrack` IPv6 stateful firewall bypass via crafted extension headers) with explicit opt-in `sysctl` IPv6 mitigation (`net.ipv6.conf.all.disable_ipv6 = 1`), **`CVE-2026-99362`** ("NFS2ROOT" `nfsd` heap buffer overflow / TCP `:2049` exposure with upstream LTS patch threshold verification), **`CVE-2026-31431`** ("CopyFail" `algif_aead` LPE surface), and IPv6 ICMP redirect blocking (`net.ipv6.conf.all.accept_redirects = 0`).
+  - Fixed `kernel_defense.rs` skipping `kptr_restrict` and `unprivileged_bpf_disabled` checks when MPTCP is not compiled into the host kernel.
+- **Self-Hardening Security Fixes (`src-tauri/src/system_audit.rs`)**:
+  - Eliminated predictable `/tmp/genesis-seek-hardening.conf` staging file (CWE-377 symlink/TOCTOU race) during privileged `pkexec` sysctl writes by writing directly via a single-quoted heredoc.
+  - Fixed operator precedence bug in `FIREWALL_ACTIVE` auto-fix detection (`can_fix_fw`).
+- **IPv6 Socket Inspector & Exposed Service Detection (`src-tauri/src/threat_intel_and_net.rs`)**:
+  - Added Linux `/proc/net/tcp6` IPv6 socket inspection alongside `/proc/net/tcp` and upgraded `is_private_or_loopback_ip` to full `IpAddr` IPv4/IPv6 + IPv4-mapped IPv6 parsing.
+  - Flags exposed NFS listeners (`:2049`, `CVE-2026-99362`) and unencrypted WAN/exposed LDAP sockets (`:389`, `CVE-2026-119958` / `CVE-2026-70229`).
+- **Expanded Windows Host & AD Posture (`src-tauri/src/system_audit.rs`, `src-tauri/src/kernel_defense.rs`)**:
+  - Added Windows registry audits and 1-click hardening for **LDAP Client Signing** (`CVE-2026-70229` / `CVE-2026-119958`), **SMB Server Signing**, **Vulnerable Driver Blocklist** (`CVE-2024-21338`), **Windows Defender Firewall**, and **Defender Real-Time Protection**.
+- **2026 CVE YARA Heuristics (`rules/cve_sentinel_heuristics.yar`, `sentinel_profile.json`)**:
+  - Added detection rules for `CVE-2026-139281`, `CVE-2026-99362`, `CVE-2026-31431`, `CVE-2026-119958` / `CVE-2026-70229`, and `CVE-2026-61500` (Rejetto HFS CISA KEV).
+
+---
+
 ## [v0.4.1 Enterprise] — 2026-11-16
 ### Lynis-Grade System Posture Audit, SUID Rootkit Scanner & 1-Click Auto-Hardening
 
