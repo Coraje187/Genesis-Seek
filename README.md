@@ -108,3 +108,11 @@ cargo build --release
 ## 📄 License
 
 Released under the [**MIT License**](LICENSE). Copyright © 2026 **Genesis Grid Labs** ([genesisgridlabs.xyz](https://genesisgridlabs.xyz)).
+
+## License & Trademarks
+
+Copyright © 2026 **Coraje187** / **Genesis Grid Labs** ([genesisgridlabs.xyz](https://genesisgridlabs.xyz))
+
+This project is open-source software licensed under the [Apache License 2.0](LICENSE).
+
+**"Genesis Seek"** and **"Genesis Grid Labs"** are project names and marks owned by Coraje187 / Genesis Grid Labs. You are free to fork, modify, and redistribute the source code under the terms of the Apache-2.0 license, provided you retain the NOTICE file and do not use the Genesis Grid names, logos, or branding to endorse or represent derivative forks without prior written permission.
