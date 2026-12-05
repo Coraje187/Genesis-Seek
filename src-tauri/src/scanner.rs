@@ -4093,7 +4093,10 @@ rule Test_Two_Of_Three {
                 let _ = crate::quarantine::delete_quarantined_file(&item.id);
             }
         }
-        let ff_path = Path::new(r"C:\Users\Coraj\Downloads\Firefox Installer.exe");
+        let ff_path_buf = std::env::var_os("USERPROFILE")
+            .map(|u| std::path::PathBuf::from(u).join(r"Downloads\Firefox Installer.exe"))
+            .unwrap_or_default();
+        let ff_path = ff_path_buf.as_path();
         if ff_path.exists() {
             let (_, ff_buf) = hash_and_sample(ff_path).unwrap();
             assert!(
@@ -4109,9 +4112,9 @@ rule Test_Two_Of_Three {
                 "Real Firefox Installer.exe on disk must scan 100% clean"
             );
         }
-        let msi_path = Path::new(
-            r"C:\Users\Coraj\.gemini\antigravity\scratch\Genesis-Seek\src-tauri\target\release\bundle\msi\Genesis.Seek_0.4.0_x64_en-US.msi",
-        );
+        let msi_path_buf = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(r"target\release\bundle\msi\Genesis.Seek_0.4.0_x64_en-US.msi");
+        let msi_path = msi_path_buf.as_path();
         if msi_path.exists() {
             let (_, msi_real_buf) = hash_and_sample(msi_path).unwrap();
             assert!(
