@@ -39,6 +39,7 @@ fn read_sysctl(proc_path: &str) -> Option<String> {
 
 /// Parse a Linux kernel release string (e.g. "6.12.117-1-lts" or "6.6.163+deb12")
 /// into `(major, minor, patch)`.
+#[cfg(any(target_os = "linux", test))]
 pub fn parse_kernel_version(release: &str) -> Option<(u32, u32, u32)> {
     let base = release.split(['-', '+', ' ']).next()?;
     let mut parts = base.split('.');
@@ -50,6 +51,7 @@ pub fn parse_kernel_version(release: &str) -> Option<(u32, u32, u32)> {
 
 /// Returns true if the kernel version meets or exceeds known upstream patched LTS/mainline
 /// thresholds for CVE-2026-99362 ("NFS2ROOT").
+#[cfg(any(target_os = "linux", test))]
 pub fn is_linux_kernel_patched_nfs2root(ver: (u32, u32, u32)) -> bool {
     match (ver.0, ver.1) {
         (5, 10) => ver.2 >= 275,
