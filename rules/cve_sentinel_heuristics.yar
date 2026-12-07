@@ -244,3 +244,18 @@ rule Genesis_Linux_OpenSSH_IPsec_Ebtables_kTLS_KEV_2026 {
     condition:
         any of them
 }
+
+rule Genesis_Azure_APIM_AuthBypass_KEV_2026 {
+    meta:
+        cve = "CVE-2026-139934"
+        category = "Defense.CloudAndAPI"
+        severity = "High"
+        description = "Detects exploit and indicator artifacts targeting Microsoft Azure API Management (APIM) Incorrect Authorization (CVE-2026-139934)"
+    strings:
+        $cve = /cve[-_]2026[-_]139934/is
+        $apim_hdr = "Ocp-Apim-Subscription-Key" nocase
+        $apim_mgmt = "management.azure-api.net" nocase
+        $bypass = /(incorrect[-_ ]authorization|apim[-_ ]auth[-_ ]bypass|validate-jwt.*bypass)/is
+    condition:
+        $cve or (($apim_hdr or $apim_mgmt) and $bypass)
+}

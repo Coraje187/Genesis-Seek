@@ -266,6 +266,15 @@
       "pattern": "cve-2026-123158|cve-2026-46300|cve-2026-53266|cve-2025-39964|cve-2025-39682|cve-2026-67277",
       "mitigatesAttackVector": "Kernel & Network Exploitation",
       "enabled": true
+    },
+    {
+      "id": "SIG-WIN-APIM-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-139934 Microsoft Azure API Management (APIM) Incorrect Authorization Guard",
+      "category": "Cloud & API Auth Bypass",
+      "pattern": "cve-2026-139934",
+      "mitigatesAttackVector": "Incorrect Authorization / Privilege Escalation",
+      "enabled": true
     }
   ]
 }
