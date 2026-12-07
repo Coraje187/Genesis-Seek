@@ -1,4 +1,8 @@
+#[cfg(target_os = "linux")]
+use crate::realtime_shield;
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
