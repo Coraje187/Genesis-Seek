@@ -275,6 +275,15 @@
       "pattern": "cve-2026-139934",
       "mitigatesAttackVector": "Incorrect Authorization / Privilege Escalation",
       "enabled": true
+    },
+    {
+      "id": "SIG-WIN-EXCH-XSS-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-145693 Microsoft Exchange Server OWA/ECP Cross-Site Scripting Guard",
+      "category": "Web & Mail / XSS",
+      "pattern": "cve-2026-145693",
+      "mitigatesAttackVector": "Cross-Site Scripting / Session Hijacking",
+      "enabled": true
     }
   ]
 }

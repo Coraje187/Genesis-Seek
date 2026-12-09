@@ -259,3 +259,17 @@ rule Genesis_Azure_APIM_AuthBypass_KEV_2026 {
     condition:
         $cve or (($apim_hdr or $apim_mgmt) and $bypass)
 }
+
+rule Genesis_Exchange_Server_XSS_KEV_2026 {
+    meta:
+        cve = "CVE-2026-145693"
+        category = "Defense.WebAndMail"
+        severity = "High"
+        description = "Detects exploit and indicator artifacts targeting Microsoft Exchange Server OWA/ECP Cross-Site Scripting (CVE-2026-145693)"
+    strings:
+        $cve = /cve[-_]2026[-_]145693/is
+        $owa = /(\/owa\/|\/ecp\/|X-OWA-CANARY)/i
+        $xss = /(<script\b|onerror\s*=|onload\s*=|javascript:|document\.cookie)/i
+    condition:
+        $cve or ($owa and $xss)
+}
