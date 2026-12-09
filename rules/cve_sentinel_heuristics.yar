@@ -273,3 +273,17 @@ rule Genesis_Exchange_Server_XSS_KEV_2026 {
     condition:
         $cve or ($owa and $xss)
 }
+
+rule Genesis_PyTorch_Pickle_RCE_2026 {
+    meta:
+        cve = "CVE-2026-9104"
+        category = "Defense.AIModelSecurity"
+        severity = "Critical"
+        description = "Detects malicious pickle deserialization RCE payloads inside PyTorch/HuggingFace .pt/.bin/.pkl model weights (CVE-2026-9104)"
+    strings:
+        $cve = /cve[-_]2026[-_]9104/is
+        $pickle_reduce = "__reduce__" ascii
+        $pickle_posix = /(posix\nsystem|nt\nsystem|subprocess\nPopen|builtins\neval|builtins\nexec)/
+    condition:
+        $cve or ($pickle_reduce and $pickle_posix)
+}

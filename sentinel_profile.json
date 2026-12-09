@@ -284,6 +284,15 @@
       "pattern": "cve-2026-145693",
       "mitigatesAttackVector": "Cross-Site Scripting / Session Hijacking",
       "enabled": true
+    },
+    {
+      "id": "SIG-AI-PICKLE-01",
+      "targetOS": "both",
+      "name": "CVE-2026-9104 PyTorch / HuggingFace Malicious Pickle Model Deserialization RCE Guard",
+      "category": "AI Model Supply-Chain / RCE",
+      "pattern": "cve-2026-9104",
+      "mitigatesAttackVector": "Pickle Deserialization Remote Code Execution",
+      "enabled": true
     }
   ]
 }
