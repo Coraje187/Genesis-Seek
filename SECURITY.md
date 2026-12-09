@@ -18,7 +18,7 @@ Genesis Seek is pre-1.0. Only the latest release receives security fixes.
 Use either of these private channels:
 
 1. **GitHub Private Vulnerability Reporting** (preferred): go to the repository's [**Security → Report a vulnerability**](https://github.com/Coraje187/Genesis-Seek/security/advisories/new) page.
-2. **Email:** [coraje@genesisgridlabs.xyz](mailto:coraje@genesisgridlabs.xyz)
+2. **Email:** [coraje@genesisgridlabs.com](mailto:coraje@genesisgridlabs.com)
 
 Please include as much of the following as you can:
 

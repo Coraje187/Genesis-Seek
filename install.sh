@@ -143,7 +143,7 @@ if command -v sudo >/dev/null 2>&1 && sudo -v 2>/dev/null; then
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Genesis Grid Labs</vendor>
-  <vendor_url>https://genesisgridlabs.xyz</vendor_url>
+  <vendor_url>https://genesisgridlabs.com</vendor_url>
   <action id="io.genesisseek.security.pkexec.run">
     <description>Run Genesis Seek Enterprise Endpoint Defense with Kernel Pre-Execution Shield</description>
     <message>Authentication is required to enable Genesis Seek fanotify Kernel Pre-Execution Shield</message>
