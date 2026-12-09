@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Genesis Seek Browser Guard",
-  "version": "0.4.7",
+  "version": "0.4.7.1",
   "description": "Real-time phishing, IDN homograph, cryptojacking, ClickFix, Download Shield & toggleable Ad/Tracker Blocker synced with Genesis Seek Endpoint Defense.",
   "permissions": [
     "tabs",
