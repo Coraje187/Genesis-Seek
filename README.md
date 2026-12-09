@@ -9,22 +9,22 @@
 
 It provides local-first file & archive inspection, YARA rule matching with live CVE rule-pack sync, a downloadable **1M+ MalwareBazaar full SHA-256 offline corpus**, zero-upload **Team Cymru MHR** multi-million malware hash reputation lookups, URLhaus/PhishStats threat feeds, pre-encryption ransomware shadow journaling, and Browser Guard ClickFix/XSS/Download Shield protection without cloud telemetry.
 
-📄 [**Full Changelog (`CHANGELOG.md`)**](CHANGELOG.md) • 🧪 [**Reproducible Test Results (`TEST_RESULTS.md`)**](TEST_RESULTS.md) • 🔒 [**Security Policy (`SECURITY.md`)**](SECURITY.md) • ⚖️ [**MIT License (`LICENSE`)**](LICENSE)
+📄 [**Full Changelog (`CHANGELOG.md`)**](CHANGELOG.md) • 🧪 [**Reproducible Test Results (`TEST_RESULTS.md`)**](TEST_RESULTS.md) • 🔒 [**Security Policy (`SECURITY.md`)**](SECURITY.md) • ⚖️ [**Apache-2.0 License (`LICENSE`)**](LICENSE)
 
 ---
 
-## 📥 Downloads & Installation (`v0.4.6`)
+## 📥 Downloads & Installation (`v0.4.7`)
 
 ### 🪟 Windows (10 / 11 x64)
-* **NSIS Setup Installer**: [**`Genesis.Seek_0.4.6_x64-setup.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_x64-setup.exe)
-* **MSI Package**: [**`Genesis.Seek_0.4.6_x64_en-US.msi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_x64_en-US.msi)
-* **Standalone Binary**: [**`genesis-seek.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek.exe)
-* **Portable Archive**: [**`genesis-seek-v0.4.6-windows-x86_64.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek-v0.4.6-windows-x86_64.zip)
+* **NSIS Setup Installer**: [**`Genesis.Seek_0.4.7_x64-setup.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/Genesis.Seek_0.4.7_x64-setup.exe)
+* **MSI Package**: [**`Genesis.Seek_0.4.7_x64_en-US.msi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/Genesis.Seek_0.4.7_x64_en-US.msi)
+* **Standalone Binary**: [**`genesis-seek.exe`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/genesis-seek.exe)
+* **Portable Archive**: [**`genesis-seek-v0.4.7-windows-x86_64.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/genesis-seek-v0.4.7-windows-x86_64.zip)
 
 ### 🐧 Linux (Ubuntu, Debian, Arch / CachyOS, Fedora x86_64)
-* **Standalone AppImage**: [**`Genesis-Seek-0.4.6-x86_64.AppImage`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-0.4.6-x86_64.AppImage)
-* **Debian / Ubuntu Package**: [**`Genesis.Seek_0.4.6_amd64.deb`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis.Seek_0.4.6_amd64.deb)
-* **Portable Tarball**: [**`genesis-seek-v0.4.6-linux-x86_64.tar.gz`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/genesis-seek-v0.4.6-linux-x86_64.tar.gz)
+* **Standalone AppImage**: [**`Genesis-Seek-0.4.7-x86_64.AppImage`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/Genesis-Seek-0.4.7-x86_64.AppImage)
+* **Debian / Ubuntu Package**: [**`Genesis.Seek_0.4.7_amd64.deb`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/Genesis.Seek_0.4.7_amd64.deb)
+* **Portable Tarball**: [**`genesis-seek-v0.4.7-linux-x86_64.tar.gz`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/genesis-seek-v0.4.7-linux-x86_64.tar.gz)
 * **Installer Script (Inspect First, Then Run)**:
   ```bash
   curl -sSLO https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/install.sh
@@ -33,7 +33,7 @@ It provides local-first file & archive inspection, YARA rule matching with live 
   ```
 
 ### 🔐 Verifying Release Checksums (`SHA256SUMS.txt` + Sigstore Cosign)
-Every GitHub Release publishes [`SHA256SUMS.txt`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/SHA256SUMS.txt) signed keyless with **Sigstore Cosign** (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`). Verify before running:
+Every GitHub Release publishes [`SHA256SUMS.txt`](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/SHA256SUMS.txt) signed keyless with **Sigstore Cosign** (`SHA256SUMS.txt.sig` + `SHA256SUMS.txt.pem`). Verify before running:
 ```bash
 # Verify cryptographic signature with Sigstore Cosign
 cosign verify-blob \
@@ -58,8 +58,8 @@ Get-FileHash .\genesis-seek.exe -Algorithm SHA256
 | Browser | Package / Link | Installation |
 | :--- | :--- | :--- |
 | **Mozilla Firefox (Official Store)** | [**Mozilla Add-ons (AMO)**](https://addons.mozilla.org/en-US/firefox/addon/genesis-seek-browser-guard/) | 1-Click signed installation and automatic updates. |
-| **Mozilla Firefox (`.xpi` / Source)** | [**`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.xpi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.6.xpi) | Load via `about:debugging#/runtime/this-firefox` (or direct `.xpi` install on Firefox Developer/Nightly/ESR). |
-| **Chrome, Edge & Brave** | [**`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.6.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.6/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.6.zip) | Extract zip, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **"Load unpacked"**. |
+| **Mozilla Firefox (`.xpi` / Source)** | [**`Genesis-Seek-Browser-Guard-for-Firefox-v0.4.7.xpi`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/Genesis-Seek-Browser-Guard-for-Firefox-v0.4.7.xpi) | Load via `about:debugging#/runtime/this-firefox` (or direct `.xpi` install on Firefox Developer/Nightly/ESR). |
+| **Chrome, Edge & Brave** | [**`Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.7.zip`**](https://github.com/Coraje187/Genesis-Seek/releases/download/v0.4.7/Genesis-Seek-Browser-Guard-for-Chrome-and-Edge-v0.4.7.zip) | Extract zip, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and click **"Load unpacked"**. |
 
 ---
 
@@ -107,7 +107,7 @@ cargo build --release
 
 ## 📄 License
 
-Released under the [**MIT License**](LICENSE). Copyright © 2026 **Genesis Grid Labs** ([genesisgridlabs.xyz](https://genesisgridlabs.xyz)).
+Released under the [**Apache-2.0 License**](LICENSE). Copyright © 2026 **Genesis Grid Labs** ([genesisgridlabs.xyz](https://genesisgridlabs.xyz)).
 
 ## License & Trademarks
 

@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Lightweight cross-platform endpoint scanner, ransomware shadow-journal rollback, system posture audit & browser guard"
 arch=('x86_64')
 url="https://github.com/Coraje187/Genesis-Seek"
-license=('MIT')
+license=('Apache-2.0')
 depends=('gtk3' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'openssl')
 optdepends=(
   'clamav: optional local clamd multi-million signature integration'
