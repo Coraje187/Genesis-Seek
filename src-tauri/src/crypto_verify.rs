@@ -15,6 +15,13 @@ pub fn verify_ed25519_signature(payload: &[u8], sig_hex: &str) -> Result<(), Str
     verify_ed25519_with_pubkey(payload, sig_hex, GENESIS_SEEK_ED25519_PUBKEY_HEX)
 }
 
+/// Verify a detached Ed25519 signature over a UTF-8 text document (normalizing CRLF -> LF
+/// so Windows checkouts and LF-signed GitHub raw files verify identically).
+pub fn verify_ed25519_text_signature(text: &str, sig_hex: &str) -> Result<(), String> {
+    let normalized = text.replace("\r\n", "\n");
+    verify_ed25519_signature(normalized.as_bytes(), sig_hex)
+}
+
 /// Verify a detached 64-byte hex-encoded Ed25519 signature against `payload` using
 /// an explicit 32-byte hex public key.
 pub fn verify_ed25519_with_pubkey(
@@ -48,24 +55,23 @@ mod tests {
 
     #[test]
     fn verifies_bundled_cve_rules_and_rejects_tampering() {
-        let yara_bytes = include_bytes!("../../rules/cve_sentinel_heuristics.yar");
+        let yara_text = include_str!("../../rules/cve_sentinel_heuristics.yar");
         let yara_sig = include_str!("../../rules/cve_sentinel_heuristics.yar.ed25519");
         assert!(
-            verify_ed25519_signature(yara_bytes, yara_sig).is_ok(),
+            verify_ed25519_text_signature(yara_text, yara_sig).is_ok(),
             "Bundled cve_sentinel_heuristics.yar must verify against embedded Ed25519 key"
         );
 
-        let profile_bytes = include_bytes!("../../sentinel_profile.json");
+        let profile_text = include_str!("../../sentinel_profile.json");
         let profile_sig = include_str!("../../sentinel_profile.json.ed25519");
         assert!(
-            verify_ed25519_signature(profile_bytes, profile_sig).is_ok(),
+            verify_ed25519_text_signature(profile_text, profile_sig).is_ok(),
             "Bundled sentinel_profile.json must verify against embedded Ed25519 key"
         );
 
-        let mut tampered = yara_bytes.to_vec();
-        tampered.push(b' ');
+        let tampered = format!("{} ", yara_text);
         assert!(
-            verify_ed25519_signature(&tampered, yara_sig).is_err(),
+            verify_ed25519_text_signature(&tampered, yara_sig).is_err(),
             "Tampered payload must fail Ed25519 verification"
         );
     }

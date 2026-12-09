@@ -4,7 +4,9 @@
 //! for binaries owned by verified Linux package databases (pacman / dpkg)
 //! or trusted Windows OS directories.
 
+#[cfg(target_os = "linux")]
 use once_cell::sync::Lazy;
+#[cfg(target_os = "linux")]
 use std::collections::HashSet;
 use std::path::Path;
 

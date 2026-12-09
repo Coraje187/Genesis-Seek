@@ -2068,7 +2068,7 @@ pub fn sync_live_rule_pack() -> Result<RulePackSyncResult, String> {
 
     let yara_text = fetch_bounded(YARA_URL)?;
     let yara_sig = fetch_bounded(YARA_SIG_URL)?;
-    crate::crypto_verify::verify_ed25519_signature(yara_text.as_bytes(), &yara_sig)
+    crate::crypto_verify::verify_ed25519_text_signature(&yara_text, &yara_sig)
         .map_err(|e| format!("Refusing YARA rule pack: {}", e))?;
     if !yara_text.contains("rule ") || yara_text.len() < 128 {
         return Err("Downloaded YARA rule pack failed sanity validation.".to_string());
@@ -2076,7 +2076,7 @@ pub fn sync_live_rule_pack() -> Result<RulePackSyncResult, String> {
 
     let profile_text = fetch_bounded(PROFILE_URL)?;
     let profile_sig = fetch_bounded(PROFILE_SIG_URL)?;
-    crate::crypto_verify::verify_ed25519_signature(profile_text.as_bytes(), &profile_sig)
+    crate::crypto_verify::verify_ed25519_text_signature(&profile_text, &profile_sig)
         .map_err(|e| format!("Refusing sentinel_profile.json: {}", e))?;
     let parsed_profile: serde_json::Value = serde_json::from_str(&profile_text)
         .map_err(|e| format!("Downloaded sentinel_profile.json is invalid JSON: {}", e))?;

@@ -1,0 +1,5 @@
+# Ensure signed rule packs and JSON configs keep consistent LF line endings across Linux and Windows
+*.yar text eol=lf
+*.yara text eol=lf
+*.json text eol=lf
+*.ed25519 text eol=lf
