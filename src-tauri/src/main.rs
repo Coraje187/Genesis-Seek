@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod crypto_verify;
 mod extension_installer;
 mod kernel_defense;
+mod pkg_trust;
 mod process_guard;
 mod quarantine;
 mod realtime_shield;

@@ -2899,7 +2899,10 @@ fn check_hash_layers(
     ]
     .iter()
     .any(|ext| lower_vpath.ends_with(ext));
-    if is_high_risk_ext && threat_intel_and_net::query_cymru_mhr_sha256(sha256_hex) {
+    if is_high_risk_ext
+        && !crate::pkg_trust::is_verified_os_package_binary(Path::new(virtual_path))
+        && threat_intel_and_net::query_cymru_mhr_sha256(sha256_hex)
+    {
         return Some(detection(
             virtual_path,
             sha256_hex,

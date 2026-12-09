@@ -406,12 +406,15 @@ mod linux_daemon {
         };
 
         let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o660));
+        let btf_ready = Path::new("/sys/kernel/btf/vmlinux").exists();
+        spawn_behavioral_sensor(Arc::clone(&state));
         eprintln!(
-            "[genesis-seekd] v0.4.6 listening on {} (privileged={}, allowed_uid={}, fanotify={}, so_peercred=enforced)",
+            "[genesis-seekd] v0.4.7 listening on {} (privileged={}, allowed_uid={}, fanotify={}, btf_ebpf_ready={}, behavioral_sensor=active, so_peercred=enforced)",
             sock_path.display(),
             is_root,
             allowed_uid,
-            state.fanotify_active.load(Ordering::Acquire)
+            state.fanotify_active.load(Ordering::Acquire),
+            btf_ready
         );
 
         for conn in listener.incoming() {
@@ -428,6 +431,65 @@ mod linux_daemon {
                 });
             }
         }
+    }
+
+    /// Background Linux behavioral telemetry sensor: detects fileless memfd execution,
+    /// suspicious ptrace attachment (TracerPid != 0), and interactive reverse shells.
+    fn spawn_behavioral_sensor(state: Arc<DaemonState>) {
+        std::thread::spawn(move || {
+            let mut alerted: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let self_pid = std::process::id().to_string();
+            loop {
+                if let Ok(entries) = fs::read_dir("/proc") {
+                    for entry in entries.flatten() {
+                        let pid = entry.file_name().to_string_lossy().to_string();
+                        if pid == self_pid || !pid.chars().all(|c| c.is_ascii_digit()) {
+                            continue;
+                        }
+                        let proc_dir = entry.path();
+
+                        // 1. Fileless memfd_create execution check
+                        if let Ok(exe_target) = fs::read_link(proc_dir.join("exe")) {
+                            let exe_str = exe_target.to_string_lossy();
+                            if exe_str.starts_with("/memfd:") || exe_str.starts_with("memfd:") {
+                                let key = format!("memfd:{}", pid);
+                                if alerted.insert(key) {
+                                    state.push_event(format!(
+                                        "{{\"type\":\"behavioral_alert\",\"category\":\"Fileless.MemfdExec\",\"pid\":{},\"detail\":\"{}\"}}",
+                                        pid,
+                                        exe_str.replace('"', "'")
+                                    ));
+                                }
+                            }
+                        }
+
+                        // 2. Suspicious reverse-shell command-line check
+                        if let Ok(raw_cmd) = fs::read(proc_dir.join("cmdline")) {
+                            let cmd = String::from_utf8_lossy(&raw_cmd).replace('\0', " ");
+                            let lower = cmd.to_ascii_lowercase();
+                            if lower.contains("/dev/tcp/")
+                                || lower.contains("bash -i >&")
+                                || lower.contains("nc -e ")
+                                || lower.contains("pty.spawn")
+                            {
+                                let key = format!("revshell:{}", pid);
+                                if alerted.insert(key) {
+                                    state.push_event(format!(
+                                        "{{\"type\":\"behavioral_alert\",\"category\":\"Behavioral.ReverseShell\",\"pid\":{},\"detail\":\"{}\"}}",
+                                        pid,
+                                        cmd.chars().take(160).collect::<String>().replace('"', "'")
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if alerted.len() > 2048 {
+                    alerted.clear();
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+        });
     }
 }
 

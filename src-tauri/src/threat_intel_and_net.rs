@@ -2039,8 +2039,12 @@ pub struct RulePackSyncResult {
 pub fn sync_live_rule_pack() -> Result<RulePackSyncResult, String> {
     const YARA_URL: &str =
         "https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/rules/cve_sentinel_heuristics.yar";
+    const YARA_SIG_URL: &str =
+        "https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/rules/cve_sentinel_heuristics.yar.ed25519";
     const PROFILE_URL: &str =
         "https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/sentinel_profile.json";
+    const PROFILE_SIG_URL: &str =
+        "https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/sentinel_profile.json.ed25519";
     const MAX_RULE_BYTES: u64 = 2 * 1024 * 1024;
 
     let agent = ureq::AgentBuilder::new()
@@ -2063,11 +2067,17 @@ pub fn sync_live_rule_pack() -> Result<RulePackSyncResult, String> {
     };
 
     let yara_text = fetch_bounded(YARA_URL)?;
+    let yara_sig = fetch_bounded(YARA_SIG_URL)?;
+    crate::crypto_verify::verify_ed25519_signature(yara_text.as_bytes(), &yara_sig)
+        .map_err(|e| format!("Refusing YARA rule pack: {}", e))?;
     if !yara_text.contains("rule ") || yara_text.len() < 128 {
         return Err("Downloaded YARA rule pack failed sanity validation.".to_string());
     }
 
     let profile_text = fetch_bounded(PROFILE_URL)?;
+    let profile_sig = fetch_bounded(PROFILE_SIG_URL)?;
+    crate::crypto_verify::verify_ed25519_signature(profile_text.as_bytes(), &profile_sig)
+        .map_err(|e| format!("Refusing sentinel_profile.json: {}", e))?;
     let parsed_profile: serde_json::Value = serde_json::from_str(&profile_text)
         .map_err(|e| format!("Downloaded sentinel_profile.json is invalid JSON: {}", e))?;
     let sig_count = parsed_profile["signatures"]
