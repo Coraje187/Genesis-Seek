@@ -2115,6 +2115,173 @@ pub fn sync_live_rule_pack() -> Result<RulePackSyncResult, String> {
     })
 }
 
+static CLOUD_HASH_LOOKUP_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+pub fn is_cloud_hash_lookup_enabled() -> bool {
+    CLOUD_HASH_LOOKUP_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_cloud_hash_lookup_enabled(enabled: bool) {
+    CLOUD_HASH_LOOKUP_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Format a validated 64-char SHA-256 hex digest as a Team Cymru MHR DNS query host.
+pub fn cymru_mhr_query_host(sha256_hex: &str) -> Option<String> {
+    let clean = sha256_hex.trim().to_ascii_lowercase();
+    if clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("{}.malware.hash.cymru.com", clean))
+    } else {
+        None
+    }
+}
+
+/// Zero-upload, API-key-free lookup against Team Cymru's Malware Hash Registry (MHR)
+/// covering tens of millions of historical and active malware samples.
+/// Returns true if DNS resolves to 127.0.0.2 (confirmed malware hit).
+pub fn query_cymru_mhr_sha256(sha256_hex: &str) -> bool {
+    #[cfg(test)]
+    {
+        let _ = sha256_hex;
+        return false;
+    }
+    #[cfg(not(test))]
+    {
+        if !is_cloud_hash_lookup_enabled() {
+            return false;
+        }
+        let Some(host) = cymru_mhr_query_host(sha256_hex) else {
+            return false;
+        };
+        use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
+        if let Ok(addrs) = (host.as_str(), 80).to_socket_addrs() {
+            for addr in addrs {
+                if addr.ip() == IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)) {
+                    // Cache hit into local SQLite DB so future scans are instant & offline
+                    let _ = scanner::batch_insert_threat_hashes(&[(
+                        sha256_hex.to_ascii_lowercase(),
+                        "ThreatFeed.TeamCymru.MHR".to_string(),
+                        "ThreatFeed.Hash".to_string(),
+                        "Critical".to_string(),
+                    )]);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// Extract the first file entry from a standard ZIP archive (Stored or Deflate) using flate2.
+pub fn extract_first_zip_entry_text(zip_bytes: &[u8]) -> Result<String, String> {
+    if zip_bytes.len() < 30 || &zip_bytes[0..4] != b"PK\x03\x04" {
+        return Err("Archive is not a valid ZIP file.".to_string());
+    }
+    let flags = u16::from_le_bytes([zip_bytes[6], zip_bytes[7]]);
+    let method = u16::from_le_bytes([zip_bytes[8], zip_bytes[9]]);
+    let comp_size = u32::from_le_bytes([zip_bytes[18], zip_bytes[19], zip_bytes[20], zip_bytes[21]]) as usize;
+    let name_len = u16::from_le_bytes([zip_bytes[26], zip_bytes[27]]) as usize;
+    let extra_len = u16::from_le_bytes([zip_bytes[28], zip_bytes[29]]) as usize;
+    let data_start = 30 + name_len + extra_len;
+    if data_start >= zip_bytes.len() {
+        return Err("ZIP header offsets out of bounds.".to_string());
+    }
+    let slice = if (flags & 0x0008) != 0 || comp_size == 0 || data_start + comp_size > zip_bytes.len() {
+        &zip_bytes[data_start..]
+    } else {
+        &zip_bytes[data_start..data_start + comp_size]
+    };
+
+    let mut out = Vec::new();
+    use std::io::Read;
+    match method {
+        0 => out.extend_from_slice(slice),
+        8 => {
+            let mut dec = flate2::read::DeflateDecoder::new(slice);
+            dec.read_to_end(&mut out)
+                .map_err(|e| format!("Failed to inflate ZIP entry: {}", e))?;
+        }
+        other => return Err(format!("Unsupported ZIP compression method: {}", other)),
+    }
+    String::from_utf8(out).map_err(|e| format!("Extracted ZIP entry is not UTF-8: {}", e))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FullCorpusSyncResult {
+    pub success: bool,
+    pub hashes_imported: usize,
+    pub total_sqlite_hashes: usize,
+    pub message: String,
+}
+
+/// Download Abuse.ch MalwareBazaar's full SHA-256 export (~1M+ active malware hashes)
+/// and batch-insert them into local SQLite `threat_hashes.db` for 100% offline O(1) scans.
+pub fn sync_full_malware_corpus() -> Result<FullCorpusSyncResult, String> {
+    const BAZAAR_FULL_SHA256_ZIP: &str = "https://bazaar.abuse.ch/export/txt/sha256/full/";
+    const MAX_CORPUS_ZIP_BYTES: u64 = 120 * 1024 * 1024;
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(180))
+        .user_agent("GenesisSeek-CorpusSync/0.4 (+https://github.com/Coraje187/Genesis-Seek)")
+        .build();
+
+    let resp = agent
+        .get(BAZAAR_FULL_SHA256_ZIP)
+        .call()
+        .map_err(|e| format!("Failed to download MalwareBazaar full corpus: {}", e))?;
+
+    let mut zip_bytes = Vec::new();
+    use std::io::Read;
+    resp.into_reader()
+        .take(MAX_CORPUS_ZIP_BYTES)
+        .read_to_end(&mut zip_bytes)
+        .map_err(|e| format!("Error reading MalwareBazaar full corpus ZIP: {}", e))?;
+
+    let text = extract_first_zip_entry_text(&zip_bytes)?;
+    let mut imported = 0usize;
+    let mut batch: Vec<(String, String, String, String)> = Vec::with_capacity(50_000);
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.len() == 64 && !trimmed.starts_with('#') && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+            batch.push((
+                trimmed.to_ascii_lowercase(),
+                "ThreatFeed.MalwareBazaar.FullCorpus".to_string(),
+                "ThreatFeed.Hash".to_string(),
+                "Critical".to_string(),
+            ));
+            if batch.len() >= 50_000 {
+                let _ = scanner::batch_insert_threat_hashes(&batch);
+                imported += batch.len();
+                batch.clear();
+            }
+        }
+    }
+    if !batch.is_empty() {
+        let _ = scanner::batch_insert_threat_hashes(&batch);
+        imported += batch.len();
+    }
+
+    let total_db = scanner::builtin_hash_count();
+    realtime_shield::log_security_event(
+        "Full Corpus Sync",
+        "Info",
+        &format!("Imported {} MalwareBazaar SHA-256 hashes (SQLite DB total: {})", imported, total_db),
+        BAZAAR_FULL_SHA256_ZIP,
+        "Synced",
+    );
+
+    Ok(FullCorpusSyncResult {
+        success: true,
+        hashes_imported: imported,
+        total_sqlite_hashes: total_db,
+        message: format!(
+            "Imported {} MalwareBazaar full-corpus SHA-256 hashes. Local offline SQLite DB now holds {} signatures!",
+            imported, total_db
+        ),
+    })
+}
+
 #[cfg(test)]
 mod update_tests {
     use super::*;
@@ -2131,6 +2298,37 @@ mod update_tests {
     fn test_max_update_bytes_covers_appimage() {
         // Ensure MAX_UPDATE_BYTES accommodates large multi-arch AppImages (>85MB)
         assert!(MAX_UPDATE_BYTES >= 200 * 1024 * 1024);
+    }
+
+    #[test]
+    fn test_cymru_mhr_and_zip_corpus_extractor() {
+        let valid_sha = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f";
+        assert_eq!(
+            cymru_mhr_query_host(valid_sha).as_deref(),
+            Some("275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f.malware.hash.cymru.com")
+        );
+        assert!(cymru_mhr_query_host("not-a-hash").is_none());
+
+        // Minimal Stored (method 0) ZIP containing one SHA-256 line
+        let payload = format!("# comment\n{}\n", valid_sha);
+        let name = b"full_sha256.txt";
+        let mut zip = Vec::new();
+        zip.extend_from_slice(b"PK\x03\x04");
+        zip.extend_from_slice(&20u16.to_le_bytes()); // version
+        zip.extend_from_slice(&0u16.to_le_bytes());  // flags
+        zip.extend_from_slice(&0u16.to_le_bytes());  // method: Stored
+        zip.extend_from_slice(&0u16.to_le_bytes());  // mod time
+        zip.extend_from_slice(&0u16.to_le_bytes());  // mod date
+        zip.extend_from_slice(&0u32.to_le_bytes());  // crc32
+        zip.extend_from_slice(&(payload.len() as u32).to_le_bytes()); // comp size
+        zip.extend_from_slice(&(payload.len() as u32).to_le_bytes()); // uncomp size
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes());    // name len
+        zip.extend_from_slice(&0u16.to_le_bytes());                   // extra len
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(payload.as_bytes());
+
+        let extracted = extract_first_zip_entry_text(&zip).expect("ZIP extract should succeed");
+        assert!(extracted.contains(valid_sha));
     }
 
     #[test]

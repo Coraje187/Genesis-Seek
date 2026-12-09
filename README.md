@@ -5,9 +5,9 @@
   <img src="ui/assets/logo-emblem-cream.jpg" alt="Genesis Seek Warm Cream Emblem" width="200" />
 </p>
 
-**Genesis Seek (`v0.4.6`)** is a lightweight (~14–34 MB RAM), open-source endpoint and browser security companion built in **Rust + Tauri v2** for **Windows and Linux**, paired with a **Manifest V3 Browser Guard Extension**.
+**Genesis Seek (`v0.4.7`)** is a lightweight (~14–34 MB RAM), open-source standalone endpoint and browser security suite built in **Rust + Tauri v2** for **Windows and Linux**, paired with a **Manifest V3 Browser Guard Extension**.
 
-It is designed for users and developers who want transparent, local-first file & archive inspection, YARA rule matching, MalwareBazaar/URLhaus/PhishStats threat feed syncing, pre-encryption file shadow journaling, and browser phishing/homograph filtering without cloud telemetry.
+It provides local-first file & archive inspection, YARA rule matching with live CVE rule-pack sync, a downloadable **1M+ MalwareBazaar full SHA-256 offline corpus**, zero-upload **Team Cymru MHR** multi-million malware hash reputation lookups, URLhaus/PhishStats threat feeds, pre-encryption ransomware shadow journaling, and Browser Guard ClickFix/XSS/Download Shield protection without cloud telemetry.
 
 📄 [**Full Changelog (`CHANGELOG.md`)**](CHANGELOG.md) • 🧪 [**Reproducible Test Results (`TEST_RESULTS.md`)**](TEST_RESULTS.md) • 🔒 [**Security Policy (`SECURITY.md`)**](SECURITY.md) • ⚖️ [**MIT License (`LICENSE`)**](LICENSE)
 

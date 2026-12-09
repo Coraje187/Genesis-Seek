@@ -676,6 +676,29 @@ if (syncRulesBtn) {
   });
 }
 
+const syncFullCorpusBtn = document.getElementById("btn-sync-full-corpus");
+if (syncFullCorpusBtn) {
+  syncFullCorpusBtn.addEventListener("click", async () => {
+    const origText = syncFullCorpusBtn.textContent;
+    syncFullCorpusBtn.textContent = "⬇️ Downloading 1M+ DB...";
+    syncFullCorpusBtn.disabled = true;
+    try {
+      const res = await invokeBackend("sync_full_malware_corpus");
+      if (res && res.success) {
+        const kCount = Math.round((res.total_sqlite_hashes || 0) / 1000);
+        syncFullCorpusBtn.textContent = `✅ ${kCount}k Hashes Offline`;
+        alert(res.message);
+        setTimeout(() => { syncFullCorpusBtn.textContent = origText; }, 5000);
+      }
+    } catch (err) {
+      alert("Full corpus sync notice:\n" + err);
+      syncFullCorpusBtn.textContent = origText;
+    } finally {
+      syncFullCorpusBtn.disabled = false;
+    }
+  });
+}
+
 // Threat Scanner Actions
 async function triggerScan(scanType, customPath = null) {
   window.switchTab("scanner");

@@ -331,6 +331,19 @@ async fn sync_rule_pack() -> Result<threat_intel_and_net::RulePackSyncResult, St
 }
 
 #[tauri::command]
+async fn sync_full_malware_corpus() -> Result<threat_intel_and_net::FullCorpusSyncResult, String> {
+    tauri::async_runtime::spawn_blocking(threat_intel_and_net::sync_full_malware_corpus)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn set_cloud_hash_lookup(enabled: bool) -> bool {
+    threat_intel_and_net::set_cloud_hash_lookup_enabled(enabled);
+    threat_intel_and_net::is_cloud_hash_lookup_enabled()
+}
+
+#[tauri::command]
 fn get_detected_browsers() -> Vec<DetectedBrowser> {
     extension_installer::detect_installed_browsers()
 }
@@ -733,6 +746,8 @@ fn main() {
             check_app_update,
             install_app_update,
             sync_rule_pack,
+            sync_full_malware_corpus,
+            set_cloud_hash_lookup,
             get_detected_browsers,
             install_browser_guard_extension,
             open_browser_extension_folder,

@@ -2889,6 +2889,25 @@ fn check_hash_layers(
             "SHA-256 matches a recent malware sample published by abuse.ch MalwareBazaar.".to_string(),
         ));
     }
+    let lower_vpath = virtual_path.to_ascii_lowercase();
+    let is_high_risk_ext = [
+        ".exe", ".dll", ".sys", ".msi", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".lnk",
+        ".hta", ".elf", ".so", ".appimage", ".sh", ".zip", ".7z", ".rar", ".iso", ".dmg",
+    ]
+    .iter()
+    .any(|ext| lower_vpath.ends_with(ext));
+    if is_high_risk_ext && threat_intel_and_net::query_cymru_mhr_sha256(sha256_hex) {
+        return Some(detection(
+            virtual_path,
+            sha256_hex,
+            entropy,
+            "ThreatFeed.TeamCymru.MHR",
+            "Malware",
+            "Critical",
+            "Team Cymru MHR (Zero-Upload DNS Hash Reputation)",
+            "SHA-256 matched Team Cymru's multi-million Malware Hash Registry (cached locally for offline protection).".to_string(),
+        ));
+    }
     None
 }
 
