@@ -2240,60 +2240,92 @@ pub struct FullCorpusSyncResult {
     pub message: String,
 }
 
-/// Download Abuse.ch MalwareBazaar's full SHA-256 export (~1M+ active malware hashes)
-/// and batch-insert them into local SQLite `threat_hashes.db` for 100% offline O(1) scans.
+/// Download verified open-source SHA-256 malware hash corpora (zero API key required),
+/// plus optional authenticated Abuse.ch MalwareBazaar v2 full export when `ABUSECH_AUTH_KEY`
+/// is set, and batch-insert them into local SQLite `threat_hashes.db` for 100% offline O(1) scans.
 pub fn sync_full_malware_corpus() -> Result<FullCorpusSyncResult, String> {
-    const BAZAAR_FULL_SHA256_ZIP: &str = "https://bazaar.abuse.ch/export/txt/sha256/full/";
+    const PUBLIC_SHA256_SHARDS: &[&str] = &[
+        "https://raw.githubusercontent.com/romainmarcoux/malicious-hash/main/full-hash-sha256-aa.txt",
+        "https://raw.githubusercontent.com/romainmarcoux/malicious-hash/main/full-hash-sha256-ab.txt",
+    ];
+    const MAX_SHARD_BYTES: u64 = 32 * 1024 * 1024;
     const MAX_CORPUS_ZIP_BYTES: u64 = 120 * 1024 * 1024;
 
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(180))
-        .user_agent("GenesisSeek-CorpusSync/0.4 (+https://github.com/Coraje187/Genesis-Seek)")
+        .timeout(Duration::from_secs(120))
+        .user_agent("GenesisSeek-CorpusSync/0.4.7 (+https://github.com/Coraje187/Genesis-Seek)")
         .build();
 
-    let resp = agent
-        .get(BAZAAR_FULL_SHA256_ZIP)
-        .call()
-        .map_err(|e| format!("Failed to download MalwareBazaar full corpus: {}", e))?;
-
-    let mut zip_bytes = Vec::new();
-    use std::io::Read;
-    resp.into_reader()
-        .take(MAX_CORPUS_ZIP_BYTES)
-        .read_to_end(&mut zip_bytes)
-        .map_err(|e| format!("Error reading MalwareBazaar full corpus ZIP: {}", e))?;
-
-    let text = extract_first_zip_entry_text(&zip_bytes)?;
     let mut imported = 0usize;
     let mut batch: Vec<(String, String, String, String)> = Vec::with_capacity(50_000);
+    let mut sources_ok = 0usize;
 
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.len() == 64 && !trimmed.starts_with('#') && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-            batch.push((
-                trimmed.to_ascii_lowercase(),
-                "ThreatFeed.MalwareBazaar.FullCorpus".to_string(),
-                "ThreatFeed.Hash".to_string(),
-                "Critical".to_string(),
-            ));
-            if batch.len() >= 50_000 {
-                let _ = scanner::batch_insert_threat_hashes(&batch);
-                imported += batch.len();
-                batch.clear();
+    let mut ingest_text = |text: &str, label: &str| {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.len() == 64 && !trimmed.starts_with('#') && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+                batch.push((
+                    trimmed.to_ascii_lowercase(),
+                    label.to_string(),
+                    "ThreatFeed.Hash".to_string(),
+                    "Critical".to_string(),
+                ));
+                if batch.len() >= 50_000 {
+                    let _ = scanner::batch_insert_threat_hashes(&batch);
+                    imported += batch.len();
+                    batch.clear();
+                }
+            }
+        }
+    };
+
+    // 1. Live zero-auth public SHA-256 malware hash shards
+    for url in PUBLIC_SHA256_SHARDS {
+        if let Ok(resp) = agent.get(url).call() {
+            let mut buf = Vec::new();
+            use std::io::Read;
+            if resp.into_reader().take(MAX_SHARD_BYTES).read_to_end(&mut buf).is_ok() {
+                if let Ok(text) = String::from_utf8(buf) {
+                    ingest_text(&text, "ThreatFeed.MaliciousHash.Corpus");
+                    sources_ok += 1;
+                }
             }
         }
     }
+
+    // 2. Optional Abuse.ch MalwareBazaar v2 full corpus (requires free Auth-Key from auth.abuse.ch)
+    if let Ok(key) = std::env::var("ABUSECH_AUTH_KEY") {
+        let key = key.trim();
+        if !key.is_empty() {
+            let mb_url = format!("https://mb-api.abuse.ch/v2/files/exports/{}/full_sha256.zip", key);
+            if let Ok(resp) = agent.get(&mb_url).call() {
+                let mut zip_bytes = Vec::new();
+                use std::io::Read;
+                if resp.into_reader().take(MAX_CORPUS_ZIP_BYTES).read_to_end(&mut zip_bytes).is_ok() {
+                    if let Ok(text) = extract_first_zip_entry_text(&zip_bytes) {
+                        ingest_text(&text, "ThreatFeed.MalwareBazaar.FullCorpus");
+                        sources_ok += 1;
+                    }
+                }
+            }
+        }
+    }
+
     if !batch.is_empty() {
         let _ = scanner::batch_insert_threat_hashes(&batch);
         imported += batch.len();
+    }
+
+    if sources_ok == 0 || imported == 0 {
+        return Err("Unable to download offline malware hash corpus. Check internet connectivity or set ABUSECH_AUTH_KEY.".to_string());
     }
 
     let total_db = scanner::builtin_hash_count();
     realtime_shield::log_security_event(
         "Full Corpus Sync",
         "Info",
-        &format!("Imported {} MalwareBazaar SHA-256 hashes (SQLite DB total: {})", imported, total_db),
-        BAZAAR_FULL_SHA256_ZIP,
+        &format!("Imported {} SHA-256 malware hashes from {} feed(s) (SQLite DB total: {})", imported, sources_ok, total_db),
+        "https://github.com/romainmarcoux/malicious-hash",
         "Synced",
     );
 
@@ -2302,7 +2334,7 @@ pub fn sync_full_malware_corpus() -> Result<FullCorpusSyncResult, String> {
         hashes_imported: imported,
         total_sqlite_hashes: total_db,
         message: format!(
-            "Imported {} MalwareBazaar full-corpus SHA-256 hashes. Local offline SQLite DB now holds {} signatures!",
+            "Imported {} SHA-256 malware hashes! Local offline SQLite DB now holds {} signatures.",
             imported, total_db
         ),
     })
