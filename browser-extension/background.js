@@ -213,6 +213,15 @@ if (chrome.downloads && chrome.downloads.onCreated) {
       }
 
       if (dlUrl && (RISKY_EXEC_RE.test(fname) || RISKY_EXEC_RE.test(dlUrl))) {
+        // Pause immediately while awaiting async bridge verdict to close fast-download race windows
+        let paused = false;
+        if (chrome.downloads.pause) {
+          try {
+            await chrome.downloads.pause(item.id);
+            paused = true;
+          } catch {}
+        }
+
         let verdict = localHeuristicCheck(dlUrl);
         try {
           const resp = await fetch(`${DESKTOP_BRIDGE_URL}${encodeURIComponent(dlUrl)}`, {
@@ -228,6 +237,8 @@ if (chrome.downloads && chrome.downloads.onCreated) {
             category: `DownloadShield.${verdict.category || "MaliciousDownload"}`,
             reason: verdict.reason || "Malicious executable download blocked.",
           });
+        } else if (paused && chrome.downloads.resume) {
+          try { await chrome.downloads.resume(item.id); } catch {}
         }
       }
     } catch {}

@@ -2136,8 +2136,15 @@ pub fn cymru_mhr_query_host(sha256_hex: &str) -> Option<String> {
     }
 }
 
+static CYMRU_NEGATIVE_CACHE: Lazy<std::sync::Mutex<lru::LruCache<String, ()>>> = Lazy::new(|| {
+    std::sync::Mutex::new(lru::LruCache::new(
+        std::num::NonZeroUsize::new(16_384).unwrap(),
+    ))
+});
+
 /// Zero-upload, API-key-free lookup against Team Cymru's Malware Hash Registry (MHR)
 /// covering tens of millions of historical and active malware samples.
+/// Uses an in-memory LRU negative cache for clean hashes to avoid repeated DNS lookups.
 /// Returns true if DNS resolves to 127.0.0.2 (confirmed malware hit).
 pub fn query_cymru_mhr_sha256(sha256_hex: &str) -> bool {
     #[cfg(test)]
@@ -2150,7 +2157,13 @@ pub fn query_cymru_mhr_sha256(sha256_hex: &str) -> bool {
         if !is_cloud_hash_lookup_enabled() {
             return false;
         }
-        let Some(host) = cymru_mhr_query_host(sha256_hex) else {
+        let clean = sha256_hex.trim().to_ascii_lowercase();
+        if let Ok(mut neg) = CYMRU_NEGATIVE_CACHE.lock() {
+            if neg.get(&clean).is_some() {
+                return false;
+            }
+        }
+        let Some(host) = cymru_mhr_query_host(&clean) else {
             return false;
         };
         use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
@@ -2159,7 +2172,7 @@ pub fn query_cymru_mhr_sha256(sha256_hex: &str) -> bool {
                 if addr.ip() == IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)) {
                     // Cache hit into local SQLite DB so future scans are instant & offline
                     let _ = scanner::batch_insert_threat_hashes(&[(
-                        sha256_hex.to_ascii_lowercase(),
+                        clean,
                         "ThreatFeed.TeamCymru.MHR".to_string(),
                         "ThreatFeed.Hash".to_string(),
                         "Critical".to_string(),
@@ -2167,6 +2180,9 @@ pub fn query_cymru_mhr_sha256(sha256_hex: &str) -> bool {
                     return true;
                 }
             }
+        }
+        if let Ok(mut neg) = CYMRU_NEGATIVE_CACHE.lock() {
+            neg.put(clean, ());
         }
         false
     }

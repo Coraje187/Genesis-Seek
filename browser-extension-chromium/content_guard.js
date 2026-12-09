@@ -84,22 +84,42 @@
     true
   );
 
-  // 2b. ClickFix / Paste-Jacking Guard: warn if a webpage copies a shell one-liner to clipboard
+  // 2b. ClickFix / Paste-Jacking Guard: normalize zero-width chars, decode inline Base64,
+  // and warn if a webpage copies a shell one-liner to clipboard
   const CLICKFIX_PATTERNS = [
-    /powershell(?:\.exe)?\s+[^\n]*(?:-enc(?:odedcommand)?|-e\s|iex\b|invoke-expression|downloadstring|irm\s+http)/i,
+    /powershell(?:\.exe)?\s+[^\n]*(?:-enc(?:odedcommand)?|-e\s|iex\b|invoke-expression|downloadstring|irm\s+http|frombase64string)/i,
     /mshta(?:\.exe)?\s+https?:\/\//i,
     /(?:curl|wget)\s+[^\n]*https?:\/\/[^\n]*\|\s*(?:ba)?sh\b/i,
+    /(?:echo|printf)\s+[^\n]*\|\s*base64\s+(?:-d|--decode)\s*\|\s*(?:ba)?sh\b/i,
+    /(?:ba)?sh\s+-c\s+[^\n]*(?:curl|wget|\/dev\/tcp|base64)/i,
+    /\/dev\/tcp\/[0-9a-z.-]+\/\d+/i,
     /cmd(?:\.exe)?\s+\/c\s+[^\n]*(?:powershell|mshta|certutil|bitsadmin|http)/i,
     /certutil(?:\.exe)?\s+[^\n]*-urlcache/i,
   ];
+  function normalizeAndExpandClickFix(raw) {
+    const cleaned = String(raw || "").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, "");
+    const parts = [cleaned];
+    const b64Matches = cleaned.match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
+    for (const token of b64Matches.slice(0, 4)) {
+      try {
+        const decoded = atob(token);
+        if (decoded) {
+          // Handle both UTF-8 and UTF-16LE (PowerShell -EncodedCommand)
+          parts.push(decoded.replace(/\x00/g, ""));
+        }
+      } catch {}
+    }
+    return parts.join("\n");
+  }
   function checkClickFixText(copiedText) {
     if (!copiedText || copiedText.length < 12) return;
-    if (CLICKFIX_PATTERNS.some((re) => re.test(copiedText))) {
+    const expanded = normalizeAndExpandClickFix(copiedText);
+    if (CLICKFIX_PATTERNS.some((re) => re.test(expanded))) {
       const v = {
         domain: window.location.hostname || "this page",
         category: "SocialEngineering.ClickFix.PasteJacking",
         risk_score: 94,
-        reason: "This site copied a suspicious shell command to your clipboard. Do NOT paste it into Run (Win+R) or a terminal!",
+        reason: "This site copied a suspicious (or Base64-obfuscated) shell command to your clipboard. Do NOT paste it into Run (Win+R) or a terminal!",
       };
       renderWarningBanner(v);
       try { chrome.runtime.sendMessage({ action: "LOG_BLOCKED_EVENT", entry: v }); } catch {}

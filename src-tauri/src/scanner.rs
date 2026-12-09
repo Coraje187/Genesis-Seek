@@ -338,6 +338,7 @@ pub(crate) fn init_sqlite_db(db_path: &Path) {
 pub fn lookup_sqlite_hash(sha256: &str) -> Option<(String, String, String)> {
     let db_path = sqlite_db_path();
     let conn = Connection::open(db_path).ok()?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(5000));
     let mut stmt = conn
         .prepare_cached(
             "SELECT threat_name, category, severity FROM threat_hashes WHERE sha256 = ?1 LIMIT 1",
@@ -772,11 +773,13 @@ pub fn reload_yara_rules() -> usize {
     ensure_default_yara_files(&dir);
     let loaded = load_yara_rules_from_dir(&dir);
     let count = loaded.len();
-    if let Ok(mut eng) = SCANNER_ENGINE.write() {
-        eng.yara_rules = loaded;
-    }
-    if let Ok(mut cache) = VERDICT_CACHE.lock() {
-        cache.clear();
+    if count > 0 {
+        if let Ok(mut eng) = SCANNER_ENGINE.write() {
+            eng.yara_rules = loaded;
+        }
+        if let Ok(mut cache) = VERDICT_CACHE.lock() {
+            cache.clear();
+        }
     }
     count
 }
