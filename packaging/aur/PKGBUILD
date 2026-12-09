@@ -1,6 +1,6 @@
 # Maintainer: Genesis Grid Labs <coraje187@users.noreply.github.com>
 pkgname=genesis-seek-bin
-pkgver=0.4.7
+pkgver=0.4.8
 pkgrel=1
 pkgdesc="Lightweight cross-platform endpoint scanner, ransomware shadow-journal rollback, system posture audit & browser guard"
 arch=('x86_64')
