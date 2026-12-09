@@ -71,16 +71,48 @@
       if (href.startsWith("search-ms:") || href.startsWith("file://\\\\") || href.startsWith("file:////")) {
         e.preventDefault();
         e.stopPropagation();
-        renderWarningBanner({
+        const v = {
           domain: window.location.hostname || "local page",
           category: "Exploit.ProtocolHandler.RemoteSearchOrUNC",
           risk_score: 95,
           reason: "Blocked dangerous search-ms: or remote UNC file:// protocol link.",
-        });
+        };
+        renderWarningBanner(v);
+        try { chrome.runtime.sendMessage({ action: "LOG_BLOCKED_EVENT", entry: v }); } catch {}
       }
     },
     true
   );
+
+  // 2b. ClickFix / Paste-Jacking Guard: warn if a webpage copies a shell one-liner to clipboard
+  const CLICKFIX_PATTERNS = [
+    /powershell(?:\.exe)?\s+[^\n]*(?:-enc(?:odedcommand)?|-e\s|iex\b|invoke-expression|downloadstring|irm\s+http)/i,
+    /mshta(?:\.exe)?\s+https?:\/\//i,
+    /(?:curl|wget)\s+[^\n]*https?:\/\/[^\n]*\|\s*(?:ba)?sh\b/i,
+    /cmd(?:\.exe)?\s+\/c\s+[^\n]*(?:powershell|mshta|certutil|bitsadmin|http)/i,
+    /certutil(?:\.exe)?\s+[^\n]*-urlcache/i,
+  ];
+  function checkClickFixText(copiedText) {
+    if (!copiedText || copiedText.length < 12) return;
+    if (CLICKFIX_PATTERNS.some((re) => re.test(copiedText))) {
+      const v = {
+        domain: window.location.hostname || "this page",
+        category: "SocialEngineering.ClickFix.PasteJacking",
+        risk_score: 94,
+        reason: "This site copied a suspicious shell command to your clipboard. Do NOT paste it into Run (Win+R) or a terminal!",
+      };
+      renderWarningBanner(v);
+      try { chrome.runtime.sendMessage({ action: "LOG_BLOCKED_EVENT", entry: v }); } catch {}
+    }
+  }
+  document.addEventListener("copy", (e) => {
+    try {
+      const clipText =
+        (e.clipboardData && e.clipboardData.getData && e.clipboardData.getData("text/plain")) ||
+        (window.getSelection ? window.getSelection().toString() : "");
+      checkClickFixText(clipText);
+    } catch {}
+  });
 
   // 3. Inspect page for insecure password forms submitting over plain HTTP
   const forms = document.querySelectorAll("form");

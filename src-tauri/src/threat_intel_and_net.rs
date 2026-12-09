@@ -2026,6 +2026,95 @@ pub fn install_github_update() -> Result<AppUpdateInstallResult, String> {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RulePackSyncResult {
+    pub success: bool,
+    pub yara_rules_loaded: usize,
+    pub sentinel_signatures: usize,
+    pub message: String,
+}
+
+/// Download and hot-reload the latest CVE YARA rules and sentinel_profile.json from GitHub
+/// into the user's rules directory without requiring a full binary rebuild.
+pub fn sync_live_rule_pack() -> Result<RulePackSyncResult, String> {
+    const YARA_URL: &str =
+        "https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/rules/cve_sentinel_heuristics.yar";
+    const PROFILE_URL: &str =
+        "https://raw.githubusercontent.com/Coraje187/Genesis-Seek/main/sentinel_profile.json";
+    const MAX_RULE_BYTES: u64 = 2 * 1024 * 1024;
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(25))
+        .user_agent("GenesisSeek-RuleSync/0.4 (+https://github.com/Coraje187/Genesis-Seek)")
+        .build();
+
+    let fetch_bounded = |url: &str| -> Result<String, String> {
+        let resp = agent
+            .get(url)
+            .call()
+            .map_err(|e| format!("Rule sync download failed ({}): {}", url, e))?;
+        let mut buf = Vec::new();
+        use std::io::Read;
+        resp.into_reader()
+            .take(MAX_RULE_BYTES)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Rule sync read failed: {}", e))?;
+        String::from_utf8(buf).map_err(|e| format!("Rule file was not valid UTF-8: {}", e))
+    };
+
+    let yara_text = fetch_bounded(YARA_URL)?;
+    if !yara_text.contains("rule ") || yara_text.len() < 128 {
+        return Err("Downloaded YARA rule pack failed sanity validation.".to_string());
+    }
+
+    let profile_text = fetch_bounded(PROFILE_URL)?;
+    let parsed_profile: serde_json::Value = serde_json::from_str(&profile_text)
+        .map_err(|e| format!("Downloaded sentinel_profile.json is invalid JSON: {}", e))?;
+    let sig_count = parsed_profile["signatures"]
+        .as_array()
+        .map(|a| a.len())
+        .ok_or_else(|| "Downloaded sentinel_profile.json missing signatures array.".to_string())?;
+
+    let rules_dir = crate::scanner::rules_directory();
+    let _ = fs::create_dir_all(&rules_dir);
+
+    let yara_tmp = rules_dir.join("cve_sentinel_heuristics_live.yar.tmp");
+    let yara_dest = rules_dir.join("cve_sentinel_heuristics_live.yar");
+    fs::write(&yara_tmp, &yara_text)
+        .map_err(|e| format!("Failed writing live YARA rules: {}", e))?;
+    fs::rename(&yara_tmp, &yara_dest)
+        .map_err(|e| format!("Failed activating live YARA rules: {}", e))?;
+
+    let prof_tmp = rules_dir.join("sentinel_profile_live.json.tmp");
+    let prof_dest = rules_dir.join("sentinel_profile_live.json");
+    fs::write(&prof_tmp, &profile_text)
+        .map_err(|e| format!("Failed writing live sentinel profile: {}", e))?;
+    fs::rename(&prof_tmp, &prof_dest)
+        .map_err(|e| format!("Failed activating live sentinel profile: {}", e))?;
+
+    let total_yara = crate::scanner::reload_yara_rules();
+    realtime_shield::log_security_event(
+        "Live Rule Sync",
+        "Info",
+        &format!(
+            "Hot-reloaded {} YARA rules & {} CVE sentinel signatures",
+            total_yara, sig_count
+        ),
+        &rules_dir.to_string_lossy(),
+        "Synced",
+    );
+
+    Ok(RulePackSyncResult {
+        success: true,
+        yara_rules_loaded: total_yara,
+        sentinel_signatures: sig_count,
+        message: format!(
+            "Synced {} active YARA rules and {} CVE signatures live (no restart needed).",
+            total_yara, sig_count
+        ),
+    })
+}
+
 #[cfg(test)]
 mod update_tests {
     use super::*;

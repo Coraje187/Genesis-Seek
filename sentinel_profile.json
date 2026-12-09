@@ -1,8 +1,8 @@
 {
   "name": "Genesis-Seek",
   "repoUrl": "https://github.com/Coraje187/Genesis-Seek",
-  "version": "v0.4.6 Enterprise",
-  "lastUpdated": "2026-12-04",
+  "version": "v0.4.7 Enterprise",
+  "lastUpdated": "2026-12-09",
   "modules": [
     {
       "id": "mod-file-scan",

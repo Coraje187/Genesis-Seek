@@ -324,6 +324,13 @@ async fn install_app_update() -> Result<AppUpdateInstallResult, String> {
 }
 
 #[tauri::command]
+async fn sync_rule_pack() -> Result<threat_intel_and_net::RulePackSyncResult, String> {
+    tauri::async_runtime::spawn_blocking(threat_intel_and_net::sync_live_rule_pack)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn get_detected_browsers() -> Vec<DetectedBrowser> {
     extension_installer::detect_installed_browsers()
 }
@@ -687,6 +694,10 @@ fn main() {
                 }
             }
 
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(12));
+                let _ = threat_intel_and_net::sync_live_rule_pack();
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -721,6 +732,7 @@ fn main() {
             virustotal_lookup,
             check_app_update,
             install_app_update,
+            sync_rule_pack,
             get_detected_browsers,
             install_browser_guard_extension,
             open_browser_extension_folder,

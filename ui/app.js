@@ -626,33 +626,52 @@ if (updateBtn) {
       const info = await invokeBackend("check_app_update");
       let shouldInstall = false;
       if (info.update_available) {
-        shouldInstall = confirm(
-          `New Genesis Seek update available on GitHub!\n\nCurrent Version: ${info.current_version}\nLatest Version: ${info.latest_version}\nPackage: ${info.asset_name}\n\nClick OK to automatically download, install, and restart Genesis Seek.`
-        );
+        // 1-click update: immediately download, verify SHA-256, install, and restart into the new version
+        shouldInstall = true;
       } else {
         shouldInstall = confirm(
-          `You are on Genesis Seek ${info.current_version} (Latest GitHub Release: ${info.latest_version}).\n\nWould you like to pull and install the latest ${info.asset_name} build directly from GitHub anyway?`
+          `You are already on the latest Genesis Seek (${info.current_version}).\n\nRe-download and reinstall ${info.asset_name} from GitHub anyway?`
         );
       }
 
       if (shouldInstall) {
-        updateBtn.textContent = "⬇️ Updating from GitHub...";
+        updateBtn.textContent = `⬇️ Installing ${info.latest_version}...`;
         const res = await invokeBackend("install_app_update");
         if (res && res.restarted) {
           updateBtn.textContent = `✅ Restarting into ${res.installed_version}...`;
+          return;
         } else if (res && res.message) {
           alert(res.message);
         }
       } else {
-        updateBtn.textContent = info.update_available
-          ? `⬆️ Update to ${info.latest_version}`
-          : `↻ Update (${info.current_version})`;
+        updateBtn.textContent = `↻ Update (${info.current_version})`;
       }
     } catch (err) {
       alert("Update check / install notice:\n" + err);
       updateBtn.textContent = origText;
     } finally {
       updateBtn.disabled = false;
+    }
+  });
+}
+
+const syncRulesBtn = document.getElementById("btn-sync-rules");
+if (syncRulesBtn) {
+  syncRulesBtn.addEventListener("click", async () => {
+    const origText = syncRulesBtn.textContent;
+    syncRulesBtn.textContent = "↻ Syncing Rules...";
+    syncRulesBtn.disabled = true;
+    try {
+      const res = await invokeBackend("sync_rule_pack");
+      if (res && res.success) {
+        syncRulesBtn.textContent = `✅ ${res.sentinel_signatures} CVEs Live`;
+        setTimeout(() => { syncRulesBtn.textContent = origText; }, 4000);
+      }
+    } catch (err) {
+      alert("Rule pack sync notice:\n" + err);
+      syncRulesBtn.textContent = origText;
+    } finally {
+      syncRulesBtn.disabled = false;
     }
   });
 }

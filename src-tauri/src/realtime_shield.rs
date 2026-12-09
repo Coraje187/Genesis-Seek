@@ -1714,7 +1714,12 @@ fn handle_bridge_connection(
                 false,
             )
         } else {
-            http_json("200 OK", include_str!("../../sentinel_profile.json"), false)
+            let live_path = crate::scanner::rules_directory().join("sentinel_profile_live.json");
+            let profile_json = std::fs::read_to_string(&live_path)
+                .ok()
+                .filter(|s| serde_json::from_str::<serde_json::Value>(s).is_ok())
+                .unwrap_or_else(|| include_str!("../../sentinel_profile.json").to_string());
+            http_json("200 OK", &profile_json, false)
         }
     } else if target.starts_with("/audit") {
         let valid_token = has_valid_gateway_token(&req);

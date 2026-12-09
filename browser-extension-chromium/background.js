@@ -129,6 +129,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       const verdict = await resp.json();
       await chrome.storage.local.set({ [`tab_${tabId}`]: verdict });
       if (!verdict.safe) {
+        recordBlockedEvent({
+          domain: verdict.domain || tab.url,
+          category: verdict.category || "Malicious URL",
+          reason: verdict.reason || "Blocked by Genesis Seek Desktop Bridge",
+        }).catch(() => {});
         chrome.tabs.sendMessage(tabId, {
           type: "GENESIS_SEEK_BLOCK_WARNING",
           verdict,
@@ -140,6 +145,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     const verdict = localHeuristicCheck(tab.url);
     await chrome.storage.local.set({ [`tab_${tabId}`]: verdict });
     if (!verdict.safe) {
+      recordBlockedEvent({
+        domain: verdict.domain || tab.url,
+        category: verdict.category || "Heuristic Block",
+        reason: verdict.reason || "Blocked by Browser Guard heuristics",
+      }).catch(() => {});
       chrome.tabs.sendMessage(tabId, {
         type: "GENESIS_SEEK_BLOCK_WARNING",
         verdict,
@@ -153,7 +163,78 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   chrome.storage.local.remove(`tab_${tabId}`).catch(() => {});
 });
 
-// 3. Heuristic offline URL analyzer
+// 2b. Blocked counter & recent alerts log (last 5 events)
+async function recordBlockedEvent(entry) {
+  try {
+    const stored = await chrome.storage.local.get(["blocked_count", "recent_alerts"]);
+    const nextCount = (Number(stored.blocked_count) || 0) + 1;
+    const prev = Array.isArray(stored.recent_alerts) ? stored.recent_alerts : [];
+    const item = {
+      domain: String(entry.domain || "unknown").slice(0, 80),
+      category: String(entry.category || "Threat").slice(0, 64),
+      reason: String(entry.reason || "").slice(0, 140),
+      ts: Date.now(),
+    };
+    const nextAlerts = [item, ...prev].slice(0, 5);
+    await chrome.storage.local.set({ blocked_count: nextCount, recent_alerts: nextAlerts });
+  } catch {}
+}
+
+async function getShieldStats() {
+  try {
+    const stored = await chrome.storage.local.get(["blocked_count", "recent_alerts"]);
+    return {
+      blockedCount: Number(stored.blocked_count) || 0,
+      recentAlerts: Array.isArray(stored.recent_alerts) ? stored.recent_alerts : [],
+    };
+  } catch {
+    return { blockedCount: 0, recentAlerts: [] };
+  }
+}
+
+// 2c. Download Shield: block double-extension spoofing & bridge-flagged malicious downloads
+if (chrome.downloads && chrome.downloads.onCreated) {
+  const DOUBLE_EXT_RE = /\.(pdf|docx?|xlsx?|pptx?|txt|jpe?g|png|gif|zip|rar|7z|mp4|mp3)\.(exe|scr|bat|cmd|ps1|vbs|js|jse|lnk|msi|hta|com|pif)$/i;
+  const RISKY_EXEC_RE = /\.(exe|msi|scr|bat|cmd|ps1|vbs|lnk|hta|iso|img)$/i;
+
+  chrome.downloads.onCreated.addListener(async (item) => {
+    try {
+      const dlUrl = item.finalUrl || item.url || "";
+      const fname = (item.filename || dlUrl.split(/[/?#]/)[0].split("/").pop() || "").trim();
+
+      if (DOUBLE_EXT_RE.test(fname) || DOUBLE_EXT_RE.test(dlUrl)) {
+        try { await chrome.downloads.cancel(item.id); } catch {}
+        await recordBlockedEvent({
+          domain: fname || dlUrl,
+          category: "DownloadShield.DoubleExtension",
+          reason: "Blocked spoofed double-extension executable download.",
+        });
+        return;
+      }
+
+      if (dlUrl && (RISKY_EXEC_RE.test(fname) || RISKY_EXEC_RE.test(dlUrl))) {
+        let verdict = localHeuristicCheck(dlUrl);
+        try {
+          const resp = await fetch(`${DESKTOP_BRIDGE_URL}${encodeURIComponent(dlUrl)}`, {
+            headers: { "X-Genesis-Seek-Client": "BrowserGuard" },
+          });
+          if (resp.ok) verdict = await resp.json();
+        } catch {}
+
+        if (verdict && !verdict.safe) {
+          try { await chrome.downloads.cancel(item.id); } catch {}
+          await recordBlockedEvent({
+            domain: verdict.domain || fname || dlUrl,
+            category: `DownloadShield.${verdict.category || "MaliciousDownload"}`,
+            reason: verdict.reason || "Malicious executable download blocked.",
+          });
+        }
+      }
+    } catch {}
+  });
+}
+
+// 3. Heuristic offline URL analyzer (Phishing, IDN Homograph, Reflected XSS / OWA-ECP)
 function localHeuristicCheck(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -173,13 +254,37 @@ function localHeuristicCheck(rawUrl) {
         reason: "Heuristic phishing / domain spoofing indicator detected by Browser Guard.",
       };
     }
+
+    // Reflected XSS & Exchange OWA/ECP URL exploit guard (CVE-2026-145693)
+    let decodedQuery = "";
+    try {
+      decodedQuery = decodeURIComponent((parsed.search || "") + " " + (parsed.hash || ""));
+    } catch {
+      decodedQuery = (parsed.search || "") + " " + (parsed.hash || "");
+    }
+    const lowerPath = parsed.pathname.toLowerCase();
+    const hasXssPayload = /(<script\b|javascript:|on(error|load|mouseover)\s*=|document\.cookie)/i.test(decodedQuery);
+    const isExchangeWeb = lowerPath.includes("/owa/") || lowerPath.includes("/ecp/");
+    if (hasXssPayload) {
+      return {
+        url: rawUrl,
+        domain: host,
+        safe: false,
+        category: isExchangeWeb ? "WebAttack.ExchangeOWA.XSS" : "WebAttack.ReflectedXSS",
+        risk_score: 92,
+        reason: isExchangeWeb
+          ? "Blocked suspected Exchange OWA/ECP Cross-Site Scripting payload in URL."
+          : "Blocked suspected Reflected Cross-Site Scripting (XSS) payload in URL.",
+      };
+    }
+
     return {
       url: rawUrl,
       domain: host,
       safe: true,
       category: "Clean / Verified",
       risk_score: 4,
-      reason: "No phishing, cryptojacking, or drive-by download indicators found.",
+      reason: "No phishing, XSS, cryptojacking, or drive-by download indicators found.",
     };
   } catch {
     return { url: rawUrl, domain: "unknown", safe: true, category: "Clean", risk_score: 0 };
@@ -305,6 +410,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.action === "TOGGLE_ADBLOCK_SITE") {
     toggleAdblockSite(msg.hostname).then(sendResponse);
+    return true;
+  }
+  if (msg.action === "GET_SHIELD_STATS") {
+    getShieldStats().then(sendResponse);
+    return true;
+  }
+  if (msg.action === "LOG_BLOCKED_EVENT" && msg.entry) {
+    recordBlockedEvent(msg.entry).then(() => sendResponse({ ok: true }));
     return true;
   }
 });

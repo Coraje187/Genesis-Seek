@@ -141,6 +141,34 @@
     extVerEl.textContent = `v${chrome.runtime.getManifest().version}`;
   }
 
+  // Populate blocked threat counter & recent alerts log (last 5 events)
+  try {
+    const blockedCountEl = document.getElementById("blocked-count");
+    const alertsListEl = document.getElementById("recent-alerts-list");
+    chrome.runtime.sendMessage({ action: "GET_SHIELD_STATS" }, (stats) => {
+      if (!stats) return;
+      if (blockedCountEl) {
+        blockedCountEl.textContent = String(stats.blockedCount || 0);
+      }
+      if (alertsListEl && Array.isArray(stats.recentAlerts) && stats.recentAlerts.length > 0) {
+        alertsListEl.textContent = "";
+        stats.recentAlerts.slice(0, 5).forEach((item) => {
+          const row = document.createElement("div");
+          row.style.cssText = "margin-bottom:4px;line-height:1.3;";
+          const cat = document.createElement("strong");
+          cat.style.color = "var(--danger, #f87171)";
+          cat.textContent = item.category || "Blocked";
+          const dom = document.createElement("span");
+          dom.textContent = ` • ${item.domain || ""}`;
+          row.appendChild(cat);
+          row.appendChild(dom);
+          alertsListEl.appendChild(row);
+        });
+        alertsListEl.style.display = "block";
+      }
+    });
+  } catch {}
+
   // Handle update banner
   const updateBanner = document.getElementById("update-banner");
   const updateVerLabel = document.getElementById("update-ver-label");

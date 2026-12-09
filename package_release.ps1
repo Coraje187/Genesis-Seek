@@ -8,7 +8,7 @@ if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
 New-Item -ItemType Directory -Path $outDir | Out-Null
 
 $ver = $env:GITHUB_REF_NAME
-if (-not $ver) { $ver = "v0.4.6" }
+if (-not $ver) { $ver = "v0.4.7" }
 $verNum = if ($ver.StartsWith('v')) { $ver.Substring(1) } else { $ver }
 
 $Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -60,6 +60,7 @@ $chromeManifest = @"
     "tabs",
     "storage",
     "alarms",
+    "downloads",
     "declarativeNetRequest"
   ],
   "host_permissions": [
@@ -127,6 +128,7 @@ $ffManifest = @"
     "tabs",
     "storage",
     "alarms",
+    "downloads",
     "declarativeNetRequest"
   ],
   "host_permissions": [

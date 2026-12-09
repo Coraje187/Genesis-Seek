@@ -719,11 +719,17 @@ pub fn detect_unsupported_yara_constructs(src: &str) -> Vec<&'static str> {
 /// Parse `.yar` / `.yara` rule files from `rules/` into `CompiledYaraRule` patterns.
 pub fn load_yara_rules_from_dir(rules_dir: &Path) -> Vec<CompiledYaraRule> {
     let mut rules = Vec::new();
+    let live_sentinel_path = rules_dir.join("cve_sentinel_heuristics_live.yar");
+    let sentinel_src = fs::read_to_string(&live_sentinel_path)
+        .ok()
+        .filter(|s| s.contains("rule "))
+        .unwrap_or_else(|| BUNDLED_SENTINEL_YARA.to_string());
+
     let mut raw_sources = vec![
         DEFAULT_CORE_YARA_FILE.to_string(),
         BUNDLED_ENTERPRISE_YARA.to_string(),
         BUNDLED_RISKWARE_YARA.to_string(),
-        BUNDLED_SENTINEL_YARA.to_string(),
+        sentinel_src,
     ];
 
     if let Ok(entries) = fs::read_dir(rules_dir) {
@@ -736,6 +742,7 @@ pub fn load_yara_rules_from_dir(rules_dir: &Path) -> Vec<CompiledYaraRule> {
                 && fname != "default_enterprise.yar"
                 && fname != "riskware_and_repack.yar"
                 && fname != "cve_sentinel_heuristics.yar"
+                && fname != "cve_sentinel_heuristics_live.yar"
             {
                 if let Ok(text) = fs::read_to_string(&p) {
                     let unsupported = detect_unsupported_yara_constructs(&text);
