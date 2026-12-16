@@ -287,3 +287,61 @@ rule Genesis_PyTorch_Pickle_RCE_2026 {
     condition:
         $cve or ($pickle_reduce and $pickle_posix)
 }
+
+rule Genesis_ONLYOFFICE_ViewState_RCE_KEV_2026 {
+    meta:
+        cve = "CVE-2026-142119"
+        category = "Exploit.RemoteCodeExecution.KEV"
+        severity = "High"
+        description = "Detects ONLYOFFICE Workspace (Mono/Linux) unauthenticated ViewState deserialization RCE exploit payloads (CVE-2026-142119)"
+    strings:
+        $cve = /cve[-_]2026[-_]142119/is
+        $oo = /(onlyoffice|Auth\.aspx|Login\.aspx)/i
+        $vs = /(__VIEWSTATE|LosFormatter|ObjectStateFormatter|BinaryFormatter)/i
+        $exec = /(Process\.Start|\/bin\/sh|\/bin\/bash|mono.*-e|ysoserial)/i
+    condition:
+        $cve or ($oo and $vs and $exec)
+}
+
+rule Genesis_Windows_IIS_Path_Equivalence_RCE_KEV_2026 {
+    meta:
+        cve = "CVE-2026-105519"
+        category = "Exploit.RemoteCodeExecution.KEV"
+        severity = "High"
+        description = "Detects Microsoft Windows IIS ASP.NET Forms authentication path-equivalence bypass and RCE exploit payloads (CVE-2026-105519)"
+    strings:
+        $cve = /cve[-_]2026[-_]105519/is
+        $iis = /(FormsAuthentication|\.aspx|\.ashx|web\.config|IIS)/i
+        $equiv = /(::\$DATA|\/\.\.;\/|%2e%2e%3b|%5c\.\.%5c|path[-_ ]equivalence)/i
+    condition:
+        $cve or ($iis and $equiv)
+}
+
+rule Genesis_Linux_BPF_Reuseport_Race_LPE_KEV_2026 {
+    meta:
+        cve = "CVE-2026-52910"
+        category = "PrivilegeEscalation.Kernel"
+        severity = "High"
+        description = "Detects Linux Kernel BPF reuseport cBPF detach race condition / UAF local privilege escalation exploits (CVE-2026-52910)"
+    strings:
+        $cve = /cve[-_]2026[-_]52910/is
+        $attach = /(SO_ATTACH_REUSEPORT_CBPF|SO_DETACH_REUSEPORT_BPF|sk_reuseport_cb)/
+        $race = /(SO_REUSEPORT|reuseport_detach_prog|pthread_create|setsockopt)/
+    condition:
+        $cve or ($attach and $race)
+}
+
+rule Genesis_DotNet_ASPNET_Dynamic_Compilation_RCE_KEV_2026 {
+    meta:
+        cve = "CVE-2026-142748"
+        category = "Exploit.RemoteCodeExecution.KEV"
+        severity = "High"
+        description = "Detects Microsoft .NET Framework ASP.NET dynamic compilation pipeline code injection RCE payloads (CVE-2026-142748)"
+    strings:
+        $cve = /cve[-_]2026[-_]142748/is
+        $aspnet = /(System\.Web\.Compilation|BuildManager|PageParser|<%@\s*Page)/i
+        $inject = /(Process\.Start|Diagnostics\.Process|cmd\.exe|powershell|VirtualPathProvider)/i
+    condition:
+        $cve or ($aspnet and $inject)
+}
+

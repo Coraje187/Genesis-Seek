@@ -2,7 +2,7 @@
   "name": "Genesis-Seek",
   "repoUrl": "https://github.com/Coraje187/Genesis-Seek",
   "version": "v0.4.8 Enterprise",
-  "lastUpdated": "2026-12-09",
+  "lastUpdated": "2026-12-16",
   "modules": [
     {
       "id": "mod-file-scan",
@@ -10,7 +10,7 @@
       "type": "FileScanner",
       "status": "active",
       "description": "Scans disk binaries, PE headers, and ELF symbols for known trojans, malware hashes, and known script patterns.",
-      "rulesCount": 1445,
+      "rulesCount": 1449,
       "handlesOS": "both"
     },
     {
@@ -292,6 +292,42 @@
       "category": "AI Model Supply-Chain / RCE",
       "pattern": "cve-2026-9104",
       "mitigatesAttackVector": "Pickle Deserialization Remote Code Execution",
+      "enabled": true
+    },
+    {
+      "id": "SIG-LIN-ONLYOFFICE-01",
+      "targetOS": "linux",
+      "name": "CVE-2026-142119 ONLYOFFICE Workspace ViewState Deserialization RCE Guard",
+      "category": "Network / RCE",
+      "pattern": "cve-2026-142119|onlyoffice.*__VIEWSTATE",
+      "mitigatesAttackVector": "Unauthenticated ViewState Deserialization RCE",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-IIS-PATH-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-105519 Microsoft Windows IIS Path Equivalence RCE Guard",
+      "category": "Network / RCE",
+      "pattern": "cve-2026-105519",
+      "mitigatesAttackVector": "IIS Path Equivalence Auth Bypass & RCE",
+      "enabled": true
+    },
+    {
+      "id": "SIG-LIN-BPF-REUSEPORT-01",
+      "targetOS": "linux",
+      "name": "CVE-2026-52910 Linux Kernel BPF Reuseport Race Condition LPE Guard",
+      "category": "Kernel Exploitation",
+      "pattern": "cve-2026-52910|SO_DETACH_REUSEPORT_BPF",
+      "mitigatesAttackVector": "Kernel UAF / Local Privilege Escalation",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-DOTNET-COMP-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-142748 Microsoft .NET Framework ASP.NET Dynamic Compilation Code Injection Guard",
+      "category": "Network / RCE",
+      "pattern": "cve-2026-142748",
+      "mitigatesAttackVector": "ASP.NET Dynamic Compilation Code Injection RCE",
       "enabled": true
     }
   ]
