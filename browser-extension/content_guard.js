@@ -61,6 +61,21 @@
     }
   });
 
+  // 1b. Listen for MAIN-world clipboard_hook.js ClickFix block notifications
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data) return;
+    if (event.data.type === "__GENESIS_SEEK_CLICKFIX_BLOCKED__") {
+      const v = {
+        domain: window.location.hostname || "this page",
+        category: "SocialEngineering.ClickFix.ClipboardAPI",
+        risk_score: 96,
+        reason: "Blocked this site from silently writing a malicious shell command to your clipboard via navigator.clipboard.",
+      };
+      renderWarningBanner(v);
+      try { chrome.runtime.sendMessage({ action: "LOG_BLOCKED_EVENT", entry: v }); } catch {}
+    }
+  });
+
   // 2. Block dangerous search-ms: and remote file://\\ UNC protocol links
   document.addEventListener(
     "click",
@@ -84,8 +99,8 @@
     true
   );
 
-  // 2b. ClickFix / Paste-Jacking Guard: normalize zero-width chars, decode inline Base64,
-  // and warn if a webpage copies a shell one-liner to clipboard
+  // 2b. ClickFix / Paste-Jacking Guard for DOM copy events: normalize zero-width chars,
+  // decode inline Base64, and warn if a webpage copies a shell one-liner to clipboard
   const CLICKFIX_PATTERNS = [
     /powershell(?:\.exe)?\s+[^\n]*(?:-enc(?:odedcommand)?|-e\s|iex\b|invoke-expression|downloadstring|irm\s+http|frombase64string)/i,
     /mshta(?:\.exe)?\s+https?:\/\//i,
@@ -134,46 +149,82 @@
     } catch {}
   });
 
-  // 3. Inspect page for insecure password forms submitting over plain HTTP
-  const forms = document.querySelectorAll("form");
-  forms.forEach((form) => {
+  // 3. Inspect static AND dynamically rendered (SPA) password forms submitting over plain HTTP
+  // Uses strict URL hostname parsing so http://evil.com/?localhost cannot bypass localhost checks.
+  function isInsecureFormAction(rawAction) {
+    try {
+      const resolved = new URL(rawAction || window.location.href, window.location.href);
+      if (resolved.protocol !== "http:") return false;
+      const host = resolved.hostname.toLowerCase();
+      return host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]";
+    } catch {
+      return false;
+    }
+  }
+
+  function inspectFormElement(form) {
+    if (!form || !form.querySelector) return false;
     const hasPassword = form.querySelector('input[type="password"]');
-    const action = (form.getAttribute("action") || window.location.href).toLowerCase();
-    if (hasPassword && action.startsWith("http://") && !action.includes("127.0.0.1") && !action.includes("localhost")) {
-      renderWarningBanner({
-        domain: window.location.hostname,
+    if (!hasPassword) return false;
+    const action = form.getAttribute("action") || window.location.href;
+    if (isInsecureFormAction(action)) {
+      const v = {
+        domain: window.location.hostname || "this page",
         category: "Heur.CredentialHarvest.InsecureForm",
         risk_score: 85,
         reason: "This page contains a password field that transmits credentials over unencrypted HTTP.",
-      });
+      };
+      renderWarningBanner(v);
+      try { chrome.runtime.sendMessage({ action: "LOG_BLOCKED_EVENT", entry: v }); } catch {}
+      return true;
     }
-  });
+    return false;
+  }
 
+  document.querySelectorAll("form").forEach((form) => inspectFormElement(form));
+  document.addEventListener(
+    "submit",
+    (e) => {
+      if (e.target && e.target.tagName === "FORM") {
+        inspectFormElement(e.target);
+      }
+    },
+    true
+  );
+
+  // 4. Tamper-resistant warning banner rendered inside a closed Shadow DOM
+  // Page CSS cannot restyle it and page JS cannot query or tamper with its shadow contents.
+  let activeBannerHost = null;
   function renderWarningBanner(verdict) {
-    if (document.getElementById("genesis-seek-shield-banner")) return;
+    if (activeBannerHost && activeBannerHost.isConnected) return;
+
+    const host = document.createElement("gs-guard-alert");
+    host.style.cssText =
+      "all:initial !important;position:fixed !important;top:0 !important;left:0 !important;right:0 !important;z-index:2147483647 !important;display:block !important;";
+    const shadow = host.attachShadow({ mode: "closed" });
+
     const banner = document.createElement("div");
-    banner.id = "genesis-seek-shield-banner";
     banner.style.cssText = [
-      "position:fixed",
-      "top:0",
-      "left:0",
-      "right:0",
-      "z-index:2147483647",
-      "background:linear-gradient(90deg, #991b1b, #dc2626)",
-      "color:#fff",
-      "padding:12px 20px",
-      "font-family:system-ui, sans-serif",
-      "font-size:14px",
+      "all:initial",
       "display:flex",
       "justify-content:space-between",
       "align-items:center",
+      "gap:12px",
+      "background:linear-gradient(90deg, #991b1b, #dc2626)",
+      "color:#ffffff",
+      "padding:12px 20px",
+      "font-family:system-ui, -apple-system, sans-serif",
+      "font-size:14px",
+      "line-height:1.4",
       "box-shadow:0 4px 16px rgba(0,0,0,0.45)",
     ].join(";");
 
     const contentDiv = document.createElement("div");
+    contentDiv.style.cssText = "color:#ffffff;font-family:inherit;font-size:14px;";
 
     const strongTitle = document.createElement("strong");
     strongTitle.textContent = "🛡️ GENESIS SEEK BROWSER GUARD ALERT: ";
+    strongTitle.style.cssText = "font-weight:700;color:#ffffff;";
     contentDiv.appendChild(strongTitle);
 
     const spanText = document.createElement("span");
@@ -181,7 +232,9 @@
     const uDomain = document.createElement("u");
     uDomain.textContent = verdict.domain || "unknown domain";
     const riskScore = typeof verdict.risk_score === "number" ? verdict.risk_score : 80;
-    const detailsText = document.createTextNode(" (Risk: " + riskScore + "/100) — " + (verdict.reason || "Potentially malicious website."));
+    const detailsText = document.createTextNode(
+      " (Risk: " + riskScore + "/100) — " + (verdict.reason || "Potentially malicious website.")
+    );
 
     spanText.appendChild(categoryText);
     spanText.appendChild(uDomain);
@@ -189,18 +242,19 @@
     contentDiv.appendChild(spanText);
 
     const dismissBtn = document.createElement("button");
-    dismissBtn.id = "gs-dismiss-btn";
     dismissBtn.textContent = "Dismiss";
-    dismissBtn.style.cssText = "background:#fff;color:#991b1b;border:none;padding:5px 12px;border-radius:5px;font-weight:700;cursor:pointer;";
-    dismissBtn.addEventListener("click", () => banner.remove());
+    dismissBtn.style.cssText =
+      "background:#ffffff;color:#991b1b;border:none;padding:6px 12px;border-radius:5px;font-weight:700;cursor:pointer;flex-shrink:0;font-family:inherit;font-size:13px;";
+    dismissBtn.addEventListener("click", () => {
+      host.remove();
+      activeBannerHost = null;
+    });
 
     banner.appendChild(contentDiv);
     banner.appendChild(dismissBtn);
+    shadow.appendChild(banner);
 
-    if (document.body) {
-      document.body.prepend(banner);
-    } else {
-      document.documentElement.appendChild(banner);
-    }
+    (document.documentElement || document.body).appendChild(host);
+    activeBannerHost = host;
   }
 })();

@@ -73,6 +73,12 @@ $chromeManifest = @"
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
+      "js": ["clipboard_hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["<all_urls>"],
       "js": ["content_guard.js"],
       "run_at": "document_idle"
     }
@@ -141,10 +147,16 @@ $ffManifest = @"
   "browser_specific_settings": {
     "gecko": {
       "id": "browser-guard@genesisseek.io",
-      "strict_min_version": "115.0"
+      "strict_min_version": "128.0"
     }
   },
   "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["clipboard_hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": ["<all_urls>"],
       "js": ["content_guard.js"],

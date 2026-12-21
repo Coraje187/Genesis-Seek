@@ -27,6 +27,7 @@ pub struct ExtensionInstallResult {
 }
 
 const EMBEDDED_BG_JS: &str = include_str!("../../browser-extension/background.js");
+const EMBEDDED_CLIPBOARD_HOOK_JS: &str = include_str!("../../browser-extension/clipboard_hook.js");
 const EMBEDDED_CONTENT_JS: &str = include_str!("../../browser-extension/content_guard.js");
 const EMBEDDED_POPUP_HTML: &str = include_str!("../../browser-extension/popup.html");
 const EMBEDDED_POPUP_JS: &str = include_str!("../../browser-extension/popup.js");
@@ -39,121 +40,8 @@ const EMBEDDED_ICON_32: &[u8] = include_bytes!("../../browser-extension/icons/ic
 const EMBEDDED_ICON_48: &[u8] = include_bytes!("../../browser-extension/icons/icon-48.png");
 const EMBEDDED_ICON_128: &[u8] = include_bytes!("../../browser-extension/icons/icon-128.png");
 
-const FIREFOX_MANIFEST_JSON: &str = r#"{
-  "manifest_version": 3,
-  "name": "Genesis Seek Browser Guard",
-  "version": "0.4.4",
-  "description": "Real-time phishing, IDN homograph, cryptojacking, drive-by malware & toggleable Ad/Tracker Blocker synced with Genesis Seek Endpoint Defense.",
-  "permissions": [
-    "tabs",
-    "storage",
-    "declarativeNetRequest"
-  ],
-  "host_permissions": [
-    "<all_urls>",
-    "http://127.0.0.1:49152/*"
-  ],
-  "background": {
-    "scripts": ["background.js"]
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "browser-guard@genesisseek.io",
-      "strict_min_version": "115.0"
-    }
-  },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content_guard.js"],
-      "run_at": "document_idle"
-    }
-  ],
-  "declarative_net_request": {
-    "rule_resources": [
-      {
-        "id": "genesis_seek_blocklist",
-        "enabled": true,
-        "path": "rules.json"
-      },
-      {
-        "id": "genesis_seek_adblock",
-        "enabled": true,
-        "path": "adblock_rules.json"
-      }
-    ]
-  },
-  "icons": {
-    "16": "icons/icon-16.png",
-    "32": "icons/icon-32.png",
-    "48": "icons/icon-48.png",
-    "128": "icons/icon-128.png"
-  },
-  "action": {
-    "default_title": "Genesis Seek Browser Guard",
-    "default_popup": "popup.html",
-    "default_icon": {
-      "16": "icons/icon-16.png",
-      "32": "icons/icon-32.png"
-    }
-  }
-}
-"#;
-
-const CHROMIUM_MANIFEST_JSON: &str = r#"{
-  "manifest_version": 3,
-  "name": "Genesis Seek Browser Guard",
-  "version": "0.4.4",
-  "description": "Real-time phishing, IDN homograph, cryptojacking, drive-by malware & toggleable Ad/Tracker Blocker synced with Genesis Seek Endpoint Defense.",
-  "permissions": [
-    "tabs",
-    "storage",
-    "declarativeNetRequest"
-  ],
-  "host_permissions": [
-    "<all_urls>",
-    "http://127.0.0.1:49152/*"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content_guard.js"],
-      "run_at": "document_idle"
-    }
-  ],
-  "declarative_net_request": {
-    "rule_resources": [
-      {
-        "id": "genesis_seek_blocklist",
-        "enabled": true,
-        "path": "rules.json"
-      },
-      {
-        "id": "genesis_seek_adblock",
-        "enabled": true,
-        "path": "adblock_rules.json"
-      }
-    ]
-  },
-  "icons": {
-    "16": "icons/icon-16.png",
-    "32": "icons/icon-32.png",
-    "48": "icons/icon-48.png",
-    "128": "icons/icon-128.png"
-  },
-  "action": {
-    "default_title": "Genesis Seek Browser Guard",
-    "default_popup": "popup.html",
-    "default_icon": {
-      "16": "icons/icon-16.png",
-      "32": "icons/icon-32.png"
-    }
-  }
-}
-"#;
+const FIREFOX_MANIFEST_JSON: &str = include_str!("../../browser-extension/manifest.json");
+const CHROMIUM_MANIFEST_JSON: &str = include_str!("../../browser-extension-chromium/manifest.json");
 
 /// Return the latest dynamically synced `rules.json` bytes from `candidates` if valid,
 /// falling back to `EMBEDDED_RULES_JSON`. Freshness (`mtime`) wins; size breaks exact timestamp ties.
@@ -208,9 +96,10 @@ pub fn build_valid_firefox_xpi_bytes() -> Result<Vec<u8>, String> {
     use flate2::{write::DeflateEncoder, Compression, Crc};
 
     let rules_bytes = current_rules_json_bytes();
-    let entries: [(&str, &[u8]); 13] = [
+    let entries: [(&str, &[u8]); 14] = [
         ("manifest.json", FIREFOX_MANIFEST_JSON.as_bytes()),
         ("background.js", EMBEDDED_BG_JS.as_bytes()),
+        ("clipboard_hook.js", EMBEDDED_CLIPBOARD_HOOK_JS.as_bytes()),
         ("content_guard.js", EMBEDDED_CONTENT_JS.as_bytes()),
         ("popup.html", EMBEDDED_POPUP_HTML.as_bytes()),
         ("popup.js", EMBEDDED_POPUP_JS.as_bytes()),
@@ -302,6 +191,7 @@ fn materialize_embedded_extension(target_dir: &Path, is_firefox: bool) {
     let _ = fs::create_dir_all(&icons_dir);
     let rules_bytes = current_rules_json_bytes();
     let _ = fs::write(target_dir.join("background.js"), EMBEDDED_BG_JS);
+    let _ = fs::write(target_dir.join("clipboard_hook.js"), EMBEDDED_CLIPBOARD_HOOK_JS);
     let _ = fs::write(target_dir.join("content_guard.js"), EMBEDDED_CONTENT_JS);
     let _ = fs::write(target_dir.join("popup.html"), EMBEDDED_POPUP_HTML);
     let _ = fs::write(target_dir.join("popup.js"), EMBEDDED_POPUP_JS);
