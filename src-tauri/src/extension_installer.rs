@@ -1025,7 +1025,7 @@ mod extension_tests {
         let cd_count = le_u16(&xpi, eocd_off + 10) as usize;
         let cd_size = le_u32(&xpi, eocd_off + 12) as usize;
         let cd_off = le_u32(&xpi, eocd_off + 16) as usize;
-        assert_eq!(cd_count, 13, "Expected 13 XPI entries including adblock_rules.json");
+        assert_eq!(cd_count, 14, "Expected 14 XPI entries including clipboard_hook.js and adblock_rules.json");
         assert!(cd_off + cd_size <= eocd_off);
 
         let mut names = Vec::new();
@@ -1073,7 +1073,7 @@ mod extension_tests {
         );
         let parsed: serde_json::Value =
             serde_json::from_slice(&manifest).expect("manifest.json must be valid JSON");
-        assert_eq!(parsed["version"], "0.4.4");
+        assert_eq!(parsed["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(
             parsed["browser_specific_settings"]["gecko"]["id"],
             "browser-guard@genesisseek.io"
