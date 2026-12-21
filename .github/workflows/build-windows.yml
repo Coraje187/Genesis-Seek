@@ -70,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if (-not $tag) { $tag = "v0.4.9" }
+          if (-not $tag) { $tag = "v0.4.10" }
           $clean = $tag.TrimStart("v")
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "clean=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -160,7 +160,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER="${{ github.ref_name }}"
-          if [ -z "$VER" ]; then VER="v0.4.9"; fi
+          if [ -z "$VER" ]; then VER="v0.4.10"; fi
           CLEAN_VER="${VER#v}"
           TAR_NAME="genesis-seek-${VER}-linux-x86_64.tar.gz"
           tar -czvf "$TAR_NAME" -C src-tauri/target/release genesis-seek genesis-seekd

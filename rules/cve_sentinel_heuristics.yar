@@ -345,3 +345,60 @@ rule Genesis_DotNet_ASPNET_Dynamic_Compilation_RCE_KEV_2026 {
         $cve or ($aspnet and $inject)
 }
 
+rule Genesis_Apple_GPU_Drivers_OOB_Write_KEV {
+    meta:
+        cve = "CVE-2022-32793"
+        category = "Exploit.KernelMemoryDisclosure.KEV"
+        severity = "High"
+        description = "Detects exploit artifacts targeting Apple GPU Drivers out-of-bounds write kernel memory disclosure (CVE-2022-32793)"
+    strings:
+        $cve = /cve[-_]2022[-_]32793/is
+        $gpu = /(AGXAccelerator|IOAccelerator|IOGPU|MTLCommandBuffer)/
+        $oob = /(IOConnectCallMethod|IOConnectCallStructMethod|oob[-_ ]write|kernel[-_ ]leak)/i
+    condition:
+        $cve or ($gpu and $oob)
+}
+
+rule Genesis_Apple_IOSurfaceAccelerator_OOB_LPE_KEV {
+    meta:
+        cve = "CVE-2022-26771"
+        category = "PrivilegeEscalation.Kernel"
+        severity = "High"
+        description = "Detects exploit artifacts targeting Apple IOSurfaceAccelerator out-of-bounds write kernel privilege escalation (CVE-2022-26771)"
+    strings:
+        $cve = /cve[-_]2022[-_]26771/is
+        $surf = /(IOSurfaceAccelerator|IOSurfaceRootUserClient|AppleM2ScalerCSCDriver)/
+        $lpe = /(IOConnectCallMethod|IOConnectCallStructMethod|kalloc|tfp0|kernel[-_ ]rw)/i
+    condition:
+        $cve or ($surf and $lpe)
+}
+
+rule Genesis_Chromium_Compositing_Sandbox_Escape_KEV {
+    meta:
+        cve = "CVE-2024-3157"
+        category = "Exploit.SandboxEscape.Browser"
+        severity = "High"
+        description = "Detects exploit artifacts targeting Google Chromium Compositing out-of-bounds write GPU sandbox escape (CVE-2024-3157)"
+    strings:
+        $cve = /cve[-_]2024[-_]3157/is
+        $comp = /(viz::CompositorFrame|CompositorFrameSink|SurfaceAggregator|BeginMainFrame)/
+        $esc = /(sandbox[-_ ]escape|oob[-_ ]write|mojo::|gpu[-_ ]process)/i
+    condition:
+        $cve or ($comp and $esc)
+}
+
+rule Genesis_Windows_HTTP_Sys_OOB_Read_KEV_2026 {
+    meta:
+        cve = "CVE-2026-145705"
+        category = "Exploit.RemoteMemoryDisclosure.KEV"
+        severity = "High"
+        description = "Detects exploit payloads targeting Microsoft Windows HTTP.sys out-of-bounds read memory disclosure (CVE-2026-145705)"
+    strings:
+        $cve = /cve[-_]2026[-_]145705/is
+        $http_sys = /(http\.sys|HTTPAPI|UlpParseHttp|UlParseHeader)/i
+        $oob = /(oob[-_ ]read|memory[-_ ]disclosure|Transfer-Encoding:\s*chunked|Accept-Encoding:.*gzip.*deflate.*br)/i
+    condition:
+        $cve or ($http_sys and $oob)
+}
+
+

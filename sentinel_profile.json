@@ -1,8 +1,8 @@
 {
   "name": "Genesis-Seek",
   "repoUrl": "https://github.com/Coraje187/Genesis-Seek",
-  "version": "v0.4.9 Enterprise",
-  "lastUpdated": "2026-12-16",
+  "version": "v0.4.10 Enterprise",
+  "lastUpdated": "2026-12-20",
   "modules": [
     {
       "id": "mod-file-scan",
@@ -10,7 +10,7 @@
       "type": "FileScanner",
       "status": "active",
       "description": "Scans disk binaries, PE headers, and ELF symbols for known trojans, malware hashes, and known script patterns.",
-      "rulesCount": 1449,
+      "rulesCount": 1453,
       "handlesOS": "both"
     },
     {
@@ -328,6 +328,42 @@
       "category": "Network / RCE",
       "pattern": "cve-2026-142748",
       "mitigatesAttackVector": "ASP.NET Dynamic Compilation Code Injection RCE",
+      "enabled": true
+    },
+    {
+      "id": "SIG-APPLE-GPU-01",
+      "targetOS": "both",
+      "name": "CVE-2022-32793 Apple GPU Drivers Out-of-Bounds Write Kernel Disclosure Guard",
+      "category": "Kernel Exploitation",
+      "pattern": "cve-2022-32793",
+      "mitigatesAttackVector": "GPU Driver OOB Write / Kernel Memory Disclosure",
+      "enabled": true
+    },
+    {
+      "id": "SIG-APPLE-IOSURF-01",
+      "targetOS": "both",
+      "name": "CVE-2022-26771 Apple IOSurfaceAccelerator Out-of-Bounds Write Kernel LPE Guard",
+      "category": "Kernel Exploitation",
+      "pattern": "cve-2022-26771|IOSurfaceAccelerator",
+      "mitigatesAttackVector": "IOSurfaceAccelerator Kernel Privilege Escalation",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-CHROMIUM-COMP-01",
+      "targetOS": "windows",
+      "name": "CVE-2024-3157 Google Chromium Compositing GPU Sandbox Escape Guard",
+      "category": "Sandbox Escape",
+      "pattern": "cve-2024-3157",
+      "mitigatesAttackVector": "Chromium Compositing OOB Write / GPU Sandbox Escape",
+      "enabled": true
+    },
+    {
+      "id": "SIG-WIN-HTTPSYS-01",
+      "targetOS": "windows",
+      "name": "CVE-2026-145705 Microsoft Windows HTTP.sys Out-of-Bounds Read Guard",
+      "category": "Network / RCE",
+      "pattern": "cve-2026-145705",
+      "mitigatesAttackVector": "HTTP.sys Remote OOB Read / Memory Disclosure",
       "enabled": true
     }
   ]
